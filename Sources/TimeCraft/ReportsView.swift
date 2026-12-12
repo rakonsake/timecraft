@@ -40,11 +40,13 @@ struct ReportsView: View {
     @State private var bucketChoice: ChartBucket?
 
     var body: some View {
-        let entries = store.filteredEntries(filter)
+        let sessions = store.filteredEntries(filter, includeOverlaps: true)
+        let entries = store.reportDays(sessions, within: filter.range.interval)
+        let originals = store.filteredEntries(filter)
         let rows = buildRows(entries)
         VStack(spacing: 0) {
             FilterBar(filter: $filter)
-            HStack(spacing: 12) {
+            ScrollView(.horizontal) { HStack(spacing: 12) {
                 Picker("Group by", selection: $grouping) {
                     ForEach(ReportGrouping.allCases) { g in Text(g.rawValue).tag(g) }
                 }
@@ -59,19 +61,26 @@ struct ReportsView: View {
                 Toggle("Mark exported as billed", isOn: $markExportedBilled)
                     .fixedSize()
                 Menu("Export") {
-                    Button("Time Entries as CSV…") { export(entries, json: false) }
-                    Button("Time Entries as JSON…") { export(entries, json: true) }
+                    Button("Time Entries as CSV…") { export(originals, json: false) }.disabled(originals.isEmpty)
+                    Button("Time Entries as JSON…") { export(originals, json: true) }.disabled(originals.isEmpty)
                     Button("Summary as CSV…") { exportSummary(rows) }
                 }
                 .frame(width: 100)
                 .disabled(entries.isEmpty)
             }
             .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.bottom, 10) }
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     summaryTiles(entries)
+                    if sessions.contains(where: { session in
+                        guard let end = session.end else { return false }
+                        return !Calendar.current.isDate(session.start, inSameDayAs: end)
+                    }) {
+                        Text("Summaries split overnight time. Entry exports and billing use whole sessions by start date.").readingFont(-2)
+                    }
+                    ReviewList(entries: sessions)
                     distribution(entries)
                     groupTable(rows)
                 }
@@ -105,10 +114,10 @@ struct ReportsView: View {
         if !slices.isEmpty {
             let bucket = bucketChoice ?? ChartData.defaultBucket(for: filter.range.interval, entries: entries)
             VStack(alignment: .leading, spacing: 14) {
-                Text("Time by \(grouping == .day ? "project" : grouping.rawValue.lowercased())").font(.headline)
+                Text("Time by \(grouping == .day ? "project" : grouping.rawValue.lowercased())").readingFont(0, bold: true)
                 DistributionPie(slices: slices)
                 HStack {
-                    Text("Over time").font(.headline)
+                    Text("Over time").readingFont(0, bold: true)
                     Spacer()
                     Picker("Per", selection: Binding(
                         get: { bucket },
@@ -122,7 +131,7 @@ struct ReportsView: View {
                 }
                 DistributionBars(points: ChartData.bars(entries, by: grouping, bucket: bucket, store: store), bucket: bucket)
                 Text("Colours come from each project. Point at the chart to see details.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .readingFont(-2).foregroundStyle(.secondary)
             }
         }
     }
@@ -136,7 +145,7 @@ struct ReportsView: View {
                 Text("Revenue").frame(width: 110, alignment: .trailing)
                 Text("Unbilled").frame(width: 110, alignment: .trailing)
             }
-            .font(.caption.weight(.semibold))
+            .readingFont(-2, bold: true)
             .foregroundStyle(.secondary)
             .padding(.vertical, 6)
             Divider()
@@ -256,8 +265,8 @@ struct Tile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title3.monospacedDigit().weight(.semibold))
+            Text(title).readingFont(-2).foregroundStyle(.secondary)
+            Text(value).readingFont(3, bold: true, digits: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -349,5 +358,29 @@ enum Exporter {
                        billed: e.billed, paid: e.paid, note: e.note)
         }
         return (try? Store.encoder.encode(rows)) ?? Data()
+    }
+}
+
+extension Store {
+    /// Split only for summaries. Allocate the original rounded total proportionally.
+    func reportDays(_ sessions: [TimeEntry], within range: DateInterval?, now: Date = Date()) -> [TimeEntry] {
+        var result = [TimeEntry]()
+        for session in sessions {
+            let end = session.end ?? now
+            var cursor = max(session.start, range?.start ?? session.start)
+            let limit = min(end, range?.end ?? end)
+            guard cursor < limit else { continue }
+            let ratio = duration(session, now: now) / end.timeIntervalSince(session.start)
+            while cursor < limit {
+                guard let day = Calendar.current.dateInterval(of: .day, for: cursor), day.end > cursor else { break }
+                var part = session
+                part.start = cursor
+                cursor = min(limit, day.end)
+                part.end = cursor
+                part.reportSeconds = cursor.timeIntervalSince(part.start) * ratio
+                result.append(part)
+            }
+        }
+        return result
     }
 }

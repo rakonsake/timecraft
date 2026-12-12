@@ -97,28 +97,28 @@ struct DiaryPromptView: View {
                 HStack(spacing: 8) {
                     Circle().fill(store.color(forTask: e.taskID)).frame(width: 10, height: 10)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(store.task(e.taskID)?.name ?? "—").font(.headline)
+                        Text(store.task(e.taskID)?.name ?? "—").readingFont(0, bold: true)
                         Text("\(store.projectName(forTask: e.taskID)) · \(e.start.formatted(date: .omitted, time: .shortened))–\((e.end ?? Date()).formatted(date: .omitted, time: .shortened)) · \(store.fmt(e.rawDuration()))")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .readingFont(-2).foregroundStyle(.secondary)
                     }
                 }
             }
-            Text("What did you work on?").font(.subheadline.weight(.semibold))
+            Text("What did you work on?").readingFont(-1, bold: true)
             TextField("Shown in time entries and exports", text: $note, axis: .vertical)
                 .lineLimit(2...4)
                 .textFieldStyle(.roundedBorder)
-            Text("Diary: how did it go?").font(.subheadline.weight(.semibold))
+            Text("Diary: how did it go?").readingFont(-1, bold: true)
             TextEditor(text: $diary)
-                .font(.body)
+                .readingFont(0)
                 .frame(minHeight: 110)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
-            Text("Private. Your diary is never included in exports.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text("Excluded from report CSV and JSON. Included in sync, backups and diary exports.")
+                .readingFont(-2).foregroundStyle(.secondary)
             HStack {
                 Text("Focus")
                 RatingPicker(rating: $rating)
                 Spacer()
-                if remaining > 0 { Text("\(remaining) more").font(.caption).foregroundStyle(.secondary) }
+                if remaining > 0 { Text("\(remaining) more").readingFont(-2).foregroundStyle(.secondary) }
                 Button("Skip") { onClose() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
@@ -134,7 +134,7 @@ struct DiaryPromptView: View {
             }
         }
         .padding(16)
-        .frame(minWidth: 420, minHeight: 360)
+        .readingFont().frame(minWidth: 480, minHeight: 420)
         .onAppear {
             guard !loaded, let e else { return }
             loaded = true
@@ -288,7 +288,7 @@ struct DiaryView: View {
                         } header: {
                             HStack(spacing: 6) {
                                 if let c = g.color { Circle().fill(c).frame(width: 9, height: 9) }
-                                Text(g.title).font(.headline)
+                                Text(g.title).readingFont(0, bold: true)
                                 Spacer()
                                 Text("\(g.entries.count) \(g.entries.count == 1 ? "session" : "sessions") · \(store.fmt(g.entries.reduce(0) { $0 + $1.rawDuration() }))")
                                     .monospacedDigit()
@@ -303,7 +303,7 @@ struct DiaryView: View {
                 Spacer()
                 Text("Total \(store.fmt(items.reduce(0) { $0 + $1.rawDuration() }))").monospacedDigit()
             }
-            .font(.callout)
+            .readingFont(-1)
             .foregroundStyle(.secondary)
             .padding(8)
         }
@@ -365,7 +365,7 @@ private struct DiaryRow: View {
                     Text(entry.diary).foregroundStyle(Color.primary.opacity(0.85))
                 }
                 if entry.note.isEmpty && entry.diary.isEmpty {
-                    Text("No notes").font(.caption).foregroundStyle(.tertiary)
+                    Text("No notes").readingFont(-2).foregroundStyle(.tertiary)
                 }
             }
         }

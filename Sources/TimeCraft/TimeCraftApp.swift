@@ -10,7 +10,7 @@ struct TimeCraftApp: App {
 
     var body: some Scene {
         WindowGroup("TimeCraft", id: "main") {
-            MainView()
+            MainView().readingFont()
                 .environmentObject(store)
                 .environmentObject(clock)
                 .environmentObject(focus)
@@ -22,6 +22,7 @@ struct TimeCraftApp: App {
                     .keyboardShortcut("t", modifiers: [.command, .shift])
                 Button("Start / Pause Focus Session") { FocusEngine.shared.toggleFromMenu() }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .disabled(!store.data.settings.focus.enabled)
                 Button("Stop All Timers") { TimerControl.stopAll() }
                     .keyboardShortcut(".", modifiers: [.command])
                     .disabled(store.runningEntries.isEmpty && !focus.isActive)
@@ -29,7 +30,7 @@ struct TimeCraftApp: App {
         }
 
         MenuBarExtra {
-            MenuBarView()
+            MenuBarView().readingFont()
                 .environmentObject(store)
                 .environmentObject(clock)
                 .environmentObject(focus)
@@ -42,7 +43,7 @@ struct TimeCraftApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView()
+            SettingsView().readingFont()
                 .environmentObject(store)
         }
     }

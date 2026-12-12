@@ -66,20 +66,24 @@ final class Store: ObservableObject {
 
         var loaded = AppData()
         var loadError: String?
-        if let raw = try? Data(contentsOf: fileURL) {
+        if FileManager.default.fileExists(atPath: fileURL.path)
+            || FileManager.default.fileExists(atPath: folder.appendingPathComponent("sync-state.json").path)
+            || ((try? FileManager.default.contentsOfDirectory(atPath: backupsURL.path)) ?? []).contains(where: { $0.hasSuffix(".json") }) {
             do {
-                loaded = try Store.decoder.decode(AppData.self, from: raw)
+                let raw = try Data(contentsOf: fileURL)
+                loaded = try Self.checkedData(raw)
             } catch {
                 // Never lose data: keep the unreadable file aside before starting fresh.
                 let bad = folder.appendingPathComponent("data-unreadable-\(Int(Date().timeIntervalSince1970)).json")
-                try? FileManager.default.copyItem(at: fileURL, to: bad)
-                loadError = "Your data file could not be read. A copy was kept at \(bad.path)."
+                let copied = (try? FileManager.default.copyItem(at: fileURL, to: bad)) != nil
+                loadError = !copied ? "Data missing or unreadable. Saving and sync paused. Restore a backup." : "Your data file could not be read. A copy was kept at \(bad.path)."
             }
         }
         data = loaded
         lastError = loadError
         loadFailed = loadError != nil
         rebuildIndexes()
+        guard !loadFailed else { return }
         pruneOrphanFocusIntervals()
         backupIfNeeded()
     }
@@ -100,6 +104,7 @@ final class Store: ObservableObject {
     }
 
     func saveNow() {
+        guard !loadFailed else { return }
         saveWork?.cancel()
         saveWork = nil
         do {
@@ -127,6 +132,7 @@ final class Store: ObservableObject {
     }
 
     func backupNow() {
+        guard !loadFailed else { return }
         saveNow()
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         let f = DateFormatter()
@@ -140,9 +146,16 @@ final class Store: ObservableObject {
 
     func restore(from url: URL) throws {
         let raw = try Data(contentsOf: url)
-        let restored = try Store.decoder.decode(AppData.self, from: raw)
-        backupNow()
+        let restored = try Self.checkedData(raw)
+        if !loadFailed {
+            let stamp = DateFormatter()
+            stamp.dateFormat = "yyyy-MM-dd_HHmmss"
+            let snapshot = backupsURL.appendingPathComponent("data-\(stamp.string(from: Date()))-restore-\(UUID()).json")
+            try Self.encoder.encode(data).write(to: snapshot, options: .withoutOverwriting)
+        }
+        try raw.write(to: fileURL, options: .atomic)
         data = restored
+        lastError = nil
         loadFailed = false
         saveNow()
     }
@@ -215,6 +228,7 @@ final class Store: ObservableObject {
 
     /// Duration after the task's rounding rule. Running timers are not rounded.
     func duration(_ e: TimeEntry, now: Date = Date()) -> TimeInterval {
+        if let seconds = e.reportSeconds { return seconds }
         let raw = e.rawDuration(now: now)
         guard !e.isRunning, let t = task(e.taskID) else { return raw }
         let r = rounding(for: t)

@@ -141,16 +141,16 @@ struct DistributionPie: View {
     private var centreLabel: some View {
         if let id = hovered, let s = slices.first(where: { $0.id == id }) {
             VStack(spacing: 2) {
-                Text(s.name).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
-                Text(store.fmt(s.seconds)).font(.title3.monospacedDigit().weight(.semibold))
-                Text(percent(s.seconds, of: total)).font(.caption).foregroundStyle(.secondary)
+                Text(s.name).readingFont(-2, bold: true).lineLimit(2).multilineTextAlignment(.center)
+                Text(store.fmt(s.seconds)).readingFont(3, bold: true, digits: true)
+                Text(percent(s.seconds, of: total)).readingFont(-2).foregroundStyle(.secondary)
             }
             .frame(width: 120)
             .allowsHitTesting(false)
         } else {
             VStack(spacing: 2) {
-                Text("Total").font(.caption).foregroundStyle(.secondary)
-                Text(store.fmt(total)).font(.title3.monospacedDigit().weight(.semibold))
+                Text("Total").readingFont(-2).foregroundStyle(.secondary)
+                Text(store.fmt(total)).readingFont(3, bold: true, digits: true)
             }
             .allowsHitTesting(false)
         }
@@ -263,21 +263,21 @@ struct DistributionBars: View {
         let items = points.filter { $0.bucket == b }
         let total = items.reduce(0) { $0 + $1.slice.seconds }
         return VStack(alignment: .leading, spacing: 4) {
-            Text(title(for: b)).font(.caption.weight(.semibold))
+            Text(title(for: b)).readingFont(-2, bold: true)
             ForEach(items) { p in
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2).fill(p.slice.color).frame(width: 9, height: 9)
-                    Text(p.slice.name).font(.caption).lineLimit(1)
+                    Text(p.slice.name).readingFont(-2).lineLimit(1)
                     Spacer(minLength: 10)
-                    Text(store.fmt(p.slice.seconds)).font(.caption.monospacedDigit())
-                    Text(percent(p.slice.seconds, of: total)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(store.fmt(p.slice.seconds)).readingFont(-2, digits: true)
+                    Text(percent(p.slice.seconds, of: total)).readingFont(-2, digits: true).foregroundStyle(.secondary)
                 }
             }
             Divider()
             HStack {
-                Text("Total").font(.caption.weight(.semibold))
+                Text("Total").readingFont(-2, bold: true)
                 Spacer()
-                Text(store.fmt(total)).font(.caption.monospacedDigit().weight(.semibold))
+                Text(store.fmt(total)).readingFont(-2, bold: true, digits: true)
             }
         }
         .padding(10)

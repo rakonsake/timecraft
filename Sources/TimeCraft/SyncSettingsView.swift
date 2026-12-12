@@ -11,12 +11,12 @@ struct SyncSettingsView: View {
                     LabeledContent("Folder", value: folder.path)
                     LabeledContent("Last synced", value: sync.lastSync.map { $0.formatted(date: .abbreviated, time: .standard) } ?? "Not yet")
                     if let err = sync.lastError {
-                        Text(err).foregroundStyle(.red).font(.caption)
+                        Text(err).foregroundStyle(.red).readingFont(-2)
                     }
                     if let held = sync.heldDeletions {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("If you meant this (for example you deleted a big project, or restored an older backup), push the deletions. If not, restore a backup in the Data tab instead.")
-                                .font(.caption)
+                                .readingFont(-2)
                             Button("Push These \(held.count) Deletions Anyway") {
                                 if confirm("Delete \(held.count) records on your other devices?",
                                            "They will be removed from every Mac that syncs with this folder. Each Mac keeps its own automatic backups.",
@@ -41,7 +41,7 @@ struct SyncSettingsView: View {
                     Button("Choose Folder…") { choose() }
                 }
                 Text("TimeCraft keeps its files in a “\(SyncEngine.folderName)” folder inside the folder you choose. On your other Macs, choose the same folder. Settings stay separate on each Mac.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .readingFont(-2).foregroundStyle(.secondary)
             }
             if sync.isEnabled {
                 Section("Devices") {

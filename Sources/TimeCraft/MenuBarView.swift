@@ -48,12 +48,12 @@ struct MenuBarView: View {
         let focusTaskRecording = focus.taskID.flatMap { store.runningEntry(for: $0) } != nil
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Today").font(.headline)
+                Text("Today").readingFont(0, bold: true)
                 Spacer()
-                Text(store.fmt(store.todayTotal(now: clock.now))).font(.headline.monospacedDigit())
-                if focus.isActive || store.data.settings.focus.focusOnStart {
+                Text(store.fmt(store.todayTotal(now: clock.now))).readingFont(0, bold: true, digits: true)
+                if focus.isActive || store.data.settings.focus.enabled && store.data.settings.focus.focusOnStart {
                     Text("· \(store.completedFocusCount())/\(store.data.settings.focus.dailyTarget) focus")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .readingFont(-2).foregroundStyle(.secondary)
                 }
             }
 
@@ -77,7 +77,7 @@ struct MenuBarView: View {
             let selected = store.data.lastTaskID
             let recent = store.recentTasks(limit: 5).filter { $0.id != selected }
             if !recent.isEmpty {
-                Text("Recent tasks").font(.caption).foregroundStyle(.secondary)
+                Text("Recent tasks").readingFont(-2).foregroundStyle(.secondary)
                 ForEach(recent) { t in
                     let active = TimerControl.isActive(taskID: t.id)
                     Button {
@@ -88,7 +88,7 @@ struct MenuBarView: View {
                             Circle().fill(store.color(forTask: t.id)).frame(width: 8, height: 8)
                             VStack(alignment: .leading, spacing: 0) {
                                 Text(t.name).lineLimit(1)
-                                Text(store.projectName(forTask: t.id)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(store.projectName(forTask: t.id)).readingFont(-2).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()
                             Image(systemName: active ? "stop.fill" : "play.fill")
@@ -112,7 +112,7 @@ struct MenuBarView: View {
             }
             if store.data.settings.hotkeyEnabled {
                 Text("Start/stop last task from anywhere: \(HotKeyManager.displayString)")
-                    .font(.caption2)
+                    .readingFont(-2)
                     .foregroundStyle(.secondary)
             }
         }
@@ -136,11 +136,11 @@ private struct FocusIdleCard: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(phase == .work ? Color.accentColor : Color.green)
                 Spacer()
-                Text(countdownString(focus.remaining(now: clock.now))).font(.title3.monospacedDigit())
+                Text(countdownString(focus.remaining(now: clock.now))).readingFont(3, digits: true)
             }
             if let t = focus.taskID, let task = store.task(t) {
                 Text("\(task.name) · \(store.projectName(forTask: t)) · \(focus.preset.name)")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .readingFont(-2).foregroundStyle(.secondary).lineLimit(1)
             }
             ProgressView(value: focus.progress(now: clock.now))
             HStack {
@@ -174,19 +174,19 @@ private struct RunningCard: View {
                 Circle().fill(store.color(forTask: entry.taskID)).frame(width: 10, height: 10)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(store.task(entry.taskID)?.name ?? "—").fontWeight(.semibold).lineLimit(1)
-                    Text(store.projectName(forTask: entry.taskID)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(store.projectName(forTask: entry.taskID)).readingFont(-2).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 0) {
                     if inFocus {
                         Text(countdownString(focus.remaining(now: clock.now)))
-                            .font(.title3.monospacedDigit())
+                            .readingFont(3, digits: true)
                             .foregroundStyle(Color.accentColor)
                         Text("recorded \(store.fmt(entry.rawDuration(now: clock.now), seconds: true))")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            .readingFont(-2, digits: true).foregroundStyle(.secondary)
                     } else {
                         Text(store.fmt(entry.rawDuration(now: clock.now), seconds: true))
-                            .font(.title3.monospacedDigit())
+                            .readingFont(3, digits: true)
                     }
                 }
             }
@@ -194,7 +194,7 @@ private struct RunningCard: View {
                 HStack(spacing: 6) {
                     Image(systemName: "timer").foregroundStyle(Color.accentColor)
                     Text("Focus · \(focus.preset.name) · interval \(min(focus.cycleCount + 1, max(1, focus.preset.intervalsBeforeLongBreak))) of \(max(1, focus.preset.intervalsBeforeLongBreak))")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .readingFont(-2).foregroundStyle(.secondary)
                 }
                 ProgressView(value: focus.progress(now: clock.now))
             }
@@ -208,7 +208,7 @@ private struct RunningCard: View {
                     Button("Pause") { focus.pause() }
                     Button("Skip to Break") { focus.skip() }
                 } else {
-                    Text("Started earlier:").font(.caption).foregroundStyle(.secondary)
+                    Text("Started earlier:").readingFont(-2).foregroundStyle(.secondary)
                     Button("5 min") { store.moveStart(entryID: entry.id, by: -300) }
                     Button("15 min") { store.moveStart(entryID: entry.id, by: -900) }
                 }
@@ -243,7 +243,7 @@ struct TaskStartRow: View {
         let choices = store.taskChoices(including: selectedID)
         if choices.isEmpty {
             Text("Add a project and a task in TimeCraft to start tracking.")
-                .font(.caption).foregroundStyle(.secondary)
+                .readingFont(-2).foregroundStyle(.secondary)
         } else {
             let sel = selectedID
             let active = sel.map { TimerControl.isActive(taskID: $0) } ?? false
@@ -264,7 +264,7 @@ struct TaskStartRow: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(active ? .red : .accentColor)
-                .help(active ? "Stop this task" : (store.data.settings.focus.focusOnStart
+                .help(active ? "Stop this task" : (store.data.settings.focus.enabled && store.data.settings.focus.focusOnStart
                     ? "Start with focus: \(store.data.settings.focus.selectedPreset.name)" : "Start recording"))
             }
         }

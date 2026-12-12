@@ -69,7 +69,7 @@ struct ProjectsView: View {
                     ForEach(groups) { g in
                         Section {
                             if g.projects.isEmpty {
-                                Text("No projects yet").foregroundStyle(.secondary).font(.callout)
+                                Text("No projects yet").foregroundStyle(.secondary).readingFont(-1)
                             }
                             ForEach(g.projects) { p in projectGroup(p) }
                         } header: {
@@ -109,7 +109,7 @@ struct ProjectsView: View {
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "clock.badge.checkmark").font(.system(size: 44)).foregroundStyle(.secondary)
-            Text("Start by adding a client or a project").font(.title3)
+            Text("Start by adding a client or a project").readingFont(3)
             Text("Projects hold tasks. Press play on a task to start its timer.").foregroundStyle(.secondary)
             HStack {
                 Button("New Client…") { editing = .client(Client(name: "")) }
@@ -122,7 +122,7 @@ struct ProjectsView: View {
     @ViewBuilder
     private func clientHeader(_ c: Client?) -> some View {
         HStack {
-            Text(c?.name ?? "No client").font(.headline)
+            Text(c?.name ?? "No client").readingFont(0, bold: true)
             Spacer()
             if let c {
                 Button {
@@ -161,7 +161,7 @@ struct ProjectsView: View {
             Button {
                 editing = .task(TaskItem(projectID: p.id, name: ""))
             } label: {
-                Label("Add Task", systemImage: "plus").font(.callout)
+                Label("Add Task", systemImage: "plus").readingFont(-1)
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
@@ -194,7 +194,7 @@ struct ProjectRow: View {
             Text(project.name).fontWeight(.medium)
             if let due = project.dueDate {
                 Text("due \(due.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption)
+                    .readingFont(-2)
                     .foregroundStyle(due < Date() ? Color.red : Color.secondary)
             }
             Spacer()
@@ -238,7 +238,7 @@ struct TaskRow: View {
 
     private var startHelp: String {
         let f = store.data.settings.focus
-        return f.focusOnStart ? "Start timer with focus: \(f.selectedPreset.name) (\(f.selectedPreset.summary))" : "Start timer"
+        return f.enabled && f.focusOnStart ? "Start timer with focus: \(f.selectedPreset.name) (\(f.selectedPreset.summary))" : "Start timer"
     }
 
     var body: some View {
@@ -251,7 +251,7 @@ struct TaskRow: View {
                 TimerControl.toggle(taskID: task.id)
             } label: {
                 Image(systemName: active ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.title2)
+                    .readingFont(6)
                     .foregroundStyle(active ? Color.red : Color.accentColor)
             }
             .buttonStyle(.borderless)
@@ -275,7 +275,7 @@ struct TaskRow: View {
                         Label(task.estimatedIntervals.map { "\(focusDone)/\($0)" } ?? "\(focusDone)", systemImage: "timer")
                     }
                 }
-                .font(.caption)
+                .readingFont(-2)
                 .foregroundStyle(.secondary)
             }
             Spacer()
@@ -343,7 +343,7 @@ struct ArchiveView: View {
                         Circle().fill(Color(hex: p.colorHex)).frame(width: 10, height: 10)
                         VStack(alignment: .leading) {
                             Text(p.name)
-                            Text(store.client(p.clientID)?.name ?? "No client").font(.caption).foregroundStyle(.secondary)
+                            Text(store.client(p.clientID)?.name ?? "No client").readingFont(-2).foregroundStyle(.secondary)
                         }
                         Spacer()
                         let t = store.totals(projectID: p.id)

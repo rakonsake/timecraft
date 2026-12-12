@@ -77,8 +77,12 @@ struct EntryFilter {
 }
 
 extension Store {
-    func filteredEntries(_ f: EntryFilter) -> [TimeEntry] {
-        entries(in: f.range.interval).filter { e in
+    func filteredEntries(_ f: EntryFilter, includeOverlaps: Bool = false) -> [TimeEntry] {
+        let range = f.range.interval
+        return data.entries.filter { e in
+            if let range {
+                guard e.start < range.end, e.start >= range.start || (includeOverlaps && (e.end ?? Date()) > range.start) else { return false }
+            }
             guard let t = task(e.taskID) else { return false }
             if let pid = f.projectID, t.projectID != pid { return false }
             if let cid = f.clientID, project(t.projectID)?.clientID != cid { return false }
@@ -138,7 +142,7 @@ struct FilterBar: View {
             Spacer(minLength: 0)
         }
         .padding(10)
-        .onChange(of: filter.clientID) { _ in
+        .onChange(of: filter.clientID) {
             if let pid = filter.projectID, store.project(pid)?.clientID != filter.clientID, filter.clientID != nil {
                 filter.projectID = nil
             }
@@ -271,7 +275,7 @@ struct EntriesView: View {
                 .lineLimit(1)
                 .truncationMode(.head)
         }
-        .font(.callout)
+        .readingFont(-1)
         .foregroundStyle(.secondary)
         .padding(8)
     }
@@ -309,7 +313,7 @@ struct StatusBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption)
+            .readingFont(-2)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(color.opacity(0.15), in: Capsule())

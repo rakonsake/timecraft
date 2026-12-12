@@ -205,7 +205,7 @@ struct EntryEditor: View {
                         Button("Set", action: applyDuration)
                     }
                     if !validTimes {
-                        Text("End must be after start.").foregroundStyle(.red).font(.caption)
+                        Text("End must be after start.").foregroundStyle(.red).readingFont(-2)
                     }
                 }
                 TextField("Note", text: $draft.note, axis: .vertical).lineLimit(2...5)
@@ -230,8 +230,8 @@ struct EntryEditor: View {
             endDate = draft.end ?? Date()
             updateDurationText()
         }
-        .onChange(of: draft.start) { _ in updateDurationText() }
-        .onChange(of: endDate) { _ in updateDurationText() }
+        .onChange(of: draft.start) { updateDurationText() }
+        .onChange(of: endDate) { updateDurationText() }
     }
 
     private func updateDurationText() {

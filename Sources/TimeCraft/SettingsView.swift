@@ -7,19 +7,41 @@ struct SettingsView: View {
     @EnvironmentObject var store: Store
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
+    @ObservedObject private var engine = FocusEngine.shared
+    @State private var loginMessage = ""
     var body: some View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
+            AppearanceSettings().tabItem { Label("Appearance", systemImage: "textformat.size") }
             focusTab.tabItem { Label("Focus", systemImage: "timer") }
             menuBar.tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
             SyncSettingsView().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
             dataTab.tabItem { Label("Data", systemImage: "externaldrive") }
         }
-        .frame(width: 580, height: 560)
+        .frame(width: 690, height: 610)
+    }
+
+    private func refreshLogin() {
+        let status = SMAppService.mainApp.status
+        launchAtLogin = status == .enabled
+        loginMessage = status == .requiresApproval ? "Allow TimeCraft in System Settings." : ""
     }
 
     private var general: some View {
         Form {
+            Toggle("Open at Login", isOn: Binding(get: { launchAtLogin }, set: { on in
+                do {
+                    if on { try SMAppService.mainApp.register() }
+                    else { try SMAppService.mainApp.unregister() }
+                    refreshLogin()
+                } catch { refreshLogin(); loginMessage = error.localizedDescription }
+            }))
+            .onAppear { refreshLogin() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshLogin() }
+            if !loginMessage.isEmpty {
+                Text(loginMessage)
+                Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+            }
             Toggle("Allow several timers at once", isOn: $store.data.settings.allowSimultaneousTimers)
             Picker("Stop timer when idle for", selection: $store.data.settings.idleTimeoutMinutes) {
                 Text("Never").tag(0)
@@ -40,21 +62,20 @@ struct SettingsView: View {
             TextField("Currency code", text: $store.data.settings.currencyCode, prompt: Text("USD, EUR, THB…"))
             TextField("Working day (hours)", value: $store.data.settings.workingDayHours, format: .number)
             Toggle("Global hotkey \(HotKeyManager.displayString) starts/stops the last task", isOn: $store.data.settings.hotkeyEnabled)
-                .onChange(of: store.data.settings.hotkeyEnabled) { _ in store.applyHotkeySetting() }
-            Toggle("Launch TimeCraft at login", isOn: $launchAtLogin)
-                .onChange(of: launchAtLogin) { on in
-                    do {
-                        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                    } catch {
-                        store.lastError = "Launch at login: \(error.localizedDescription)"
-                    }
-                }
+                .onChange(of: store.data.settings.hotkeyEnabled) { store.applyHotkeySetting() }
+
         }
         .formStyle(.grouped)
     }
 
     private var focusTab: some View {
         Form {
+            Toggle("Enable Focus", isOn: $store.data.settings.focus.enabled)
+                .disabled(engine.isActive)
+            if engine.isActive { Text("End your current session before turning off Focus.").readingFont(-2) }
+            Toggle("Start Focus with task timers", isOn: $store.data.settings.focus.focusOnStart)
+                .disabled(!store.data.settings.focus.enabled)
+            Text("Shared with the Focus checkbox. Changes apply to the next timer.").readingFont(-2)
             Section("Focus presets") {
                 ForEach(store.data.settings.focus.presets) { p in
                     LabeledContent(p.name, value: "\(p.summary), long \(p.longBreakMinutes) min after \(p.intervalsBeforeLongBreak)")
@@ -69,7 +90,7 @@ struct SettingsView: View {
                 Toggle("Start breaks automatically", isOn: $store.data.settings.focus.autoStartBreaks)
                 Toggle("Start the next focus interval automatically", isOn: $store.data.settings.focus.autoStartWork)
                 Text("Recording stops when a focus interval ends and starts again with the next interval.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .readingFont(-2).foregroundStyle(.secondary)
             }
             Section("Sounds") {
                 HStack {
@@ -115,12 +136,13 @@ struct SettingsView: View {
                     Button("Back Up Now") { store.backupNow() }
                 }
                 Text("TimeCraft saves a backup every 8 hours and keeps the newest 30.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .readingFont(-2).foregroundStyle(.secondary)
             }
+            MigrationControls()
             Section("Restore") {
                 Button("Restore from Backup…") { restore() }
                 Text("Your current data is backed up first, so a restore can be undone.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .readingFont(-2).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

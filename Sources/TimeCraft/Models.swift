@@ -104,6 +104,10 @@ struct TimeEntry: Identifiable, Codable, Hashable {
     /// Self-rated focus, 1-5. nil = not rated.
     var rating: Int?
 
+    private enum CodingKeys: String, CodingKey {
+        case id, taskID, start, end, note, billed, paid, diary, rating
+    }
+    var reportSeconds: TimeInterval?
     var isRunning: Bool { end == nil }
 
     init(id: UUID = UUID(), taskID: UUID, start: Date, end: Date?, note: String = "") {
@@ -296,6 +300,7 @@ struct FocusSettings: Codable, Equatable {
     var presets: [FocusPreset] = FocusPreset.defaults()
     var selectedPresetID: UUID?
     /// When on, pressing play on a task starts a focus session with the selected preset.
+    var enabled = true
     var focusOnStart = false
     // Legacy single-preset values (v0.2); kept only to migrate into the first preset.
     var workMinutes = 25
@@ -335,6 +340,7 @@ struct FocusSettings: Codable, Equatable {
             ? FocusPreset.defaults(work: workMinutes, short: shortBreakMinutes, long: longBreakMinutes, every: intervalsBeforeLongBreak)
             : decodedPresets
         selectedPresetID = try c.decodeIfPresent(UUID.self, forKey: .selectedPresetID)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         focusOnStart = try c.decodeIfPresent(Bool.self, forKey: .focusOnStart) ?? d.focusOnStart
     }
 

@@ -57,6 +57,7 @@ final class FocusEngine: ObservableObject {
     // MARK: Controls
 
     func startWork(taskID: UUID?, presetID: UUID? = nil) {
+        guard settings.enabled else { return }
         requestNotificationsIfNeeded()
         if isActive { finishCurrentWithoutAdvancing() }
         cycleCount = 0
@@ -240,7 +241,7 @@ enum TimerControl {
     /// Starts recording on a task. With "Focus" ticked, this starts a focus session too.
     static func start(taskID: UUID, withFocus: Bool? = nil, presetID: UUID? = nil) {
         let f = store.data.settings.focus
-        if withFocus ?? f.focusOnStart {
+        if f.enabled && (withFocus ?? f.focusOnStart) {
             focus.startWork(taskID: taskID, presetID: presetID ?? f.selectedPresetID)
         } else {
             if focus.isActive && !store.data.settings.allowSimultaneousTimers { focus.stop() }
@@ -294,6 +295,7 @@ struct FocusStartOptions: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
+        if store.data.settings.focus.enabled {
         HStack(spacing: 8) {
             Toggle(isOn: $store.data.settings.focus.focusOnStart) {
                 Label("Focus", systemImage: "timer")
@@ -303,6 +305,7 @@ struct FocusStartOptions: View {
             if store.data.settings.focus.focusOnStart {
                 PresetPicker().labelsHidden().fixedSize()
             }
+        }
         }
     }
 }
@@ -434,7 +437,7 @@ struct PresetsEditor: View {
                 Text("Focus presets")
             } footer: {
                 Text("Pick the preset you want next to the Focus checkbox when you start a timer.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .readingFont(-2).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -477,7 +480,7 @@ struct FocusView: View {
                 controls
 
                 VStack(spacing: 8) {
-                    Text("Today: \(todayDone) of \(s.dailyTarget) focus intervals").font(.headline)
+                    Text("Today: \(todayDone) of \(s.dailyTarget) focus intervals").readingFont(0, bold: true)
                     HStack(spacing: 6) {
                         ForEach(0..<max(s.dailyTarget, todayDone), id: \.self) { i in
                             Circle()
@@ -506,7 +509,7 @@ struct FocusView: View {
         .onAppear {
             if selectedTask == nil { selectedTask = focus.taskID ?? store.data.lastTaskID.flatMap { store.task($0) != nil ? $0 : nil } }
         }
-        .onChange(of: selectedTask) { t in
+        .onChange(of: selectedTask) { _, t in
             // Changing task during a break or pause applies to the next work interval.
             if focus.isActive && (focus.phase != .work || focus.isPaused) { focus.taskID = t }
         }
@@ -526,13 +529,13 @@ struct FocusView: View {
                 .animation(.linear(duration: 1), value: clock.now)
             VStack(spacing: 6) {
                 Label(focus.isActive ? phase.title : "Ready to focus", systemImage: phase.icon)
-                    .font(.headline)
+                    .readingFont(0, bold: true)
                     .foregroundStyle(color)
                 Text(countdownString(remaining))
                     .font(.system(size: 56, weight: .light, design: .rounded).monospacedDigit())
                 if focus.isActive {
                     Text(focus.isReady ? "Press start when you're ready" : (focus.isPaused ? "Paused" : cycleText))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .readingFont(-2).foregroundStyle(.secondary)
                 }
             }
         }
@@ -606,7 +609,7 @@ struct FocusView: View {
         }
         if days.contains(where: { $0.count > 0 }) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Focus intervals, last 14 days").font(.headline)
+                Text("Focus intervals, last 14 days").readingFont(0, bold: true)
                 Chart(days) { d in
                     BarMark(x: .value("Day", d.day, unit: .day), y: .value("Intervals", d.count))
                         .foregroundStyle(Color.accentColor)
@@ -626,7 +629,7 @@ struct FocusView: View {
         let items = store.data.focusIntervals.filter { cal.isDateInToday($0.start) }.sorted { $0.start > $1.start }
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Today's intervals").font(.headline)
+                Text("Today's intervals").readingFont(0, bold: true)
                 ForEach(items) { i in
                     HStack {
                         Image(systemName: i.phase.icon).foregroundStyle(i.phase == .work ? Color.accentColor : Color.green)
@@ -638,7 +641,7 @@ struct FocusView: View {
                         }
                         Spacer()
                         Text(i.completed ? "done" : "skipped")
-                            .font(.caption)
+                            .readingFont(-2)
                             .foregroundStyle(i.completed ? Color.green : Color.secondary)
                     }
                 }

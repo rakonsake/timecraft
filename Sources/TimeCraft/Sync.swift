@@ -161,6 +161,7 @@ final class SyncEngine: ObservableObject {
         defer { isSyncing = false }
         lastError = nil
         pushLocalChanges()
+        guard !Store.shared.loadFailed else { return }
         pullRemoteChanges()
         if lastError == nil {
             state.lastSync = Date()

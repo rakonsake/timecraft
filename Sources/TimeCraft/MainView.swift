@@ -32,9 +32,12 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                ForEach(SidebarItem.allCases) { item in
+                ForEach(SidebarItem.allCases.filter { $0 != .focus || store.data.settings.focus.enabled }) { item in
                     Label(item.title, systemImage: item.icon).tag(item)
                 }
+            }
+            .onChange(of: store.data.settings.focus.enabled) { _, enabled in
+                if !enabled && selection == .focus { selection = .projects }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 280)
             .safeAreaInset(edge: .bottom) { TodaySummary().padding(10) }
@@ -43,7 +46,7 @@ struct MainView: View {
                 if let err = store.lastError {
                     HStack {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        Text(err).font(.callout)
+                        Text(err).readingFont(-1)
                         Spacer()
                         Button("Dismiss") { store.lastError = nil }
                     }
@@ -53,7 +56,7 @@ struct MainView: View {
                 Group {
                     switch selection ?? .projects {
                     case .projects: ProjectsView()
-                    case .focus: FocusView()
+                    case .focus: if store.data.settings.focus.enabled { FocusView() } else { ProjectsView() }
                     case .entries: EntriesView()
                     case .diary: DiaryView()
                     case .reports: ReportsView()
@@ -73,9 +76,9 @@ struct TodaySummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Today").font(.caption).foregroundStyle(.secondary)
+            Text("Today").readingFont(-2).foregroundStyle(.secondary)
             Text(store.fmt(store.todayTotal(now: clock.now)))
-                .font(.title3.monospacedDigit().weight(.semibold))
+                .readingFont(3, bold: true, digits: true)
             let goal = store.data.settings.workingDayHours * 3600
             if goal > 0 {
                 ProgressView(value: min(1, store.todayTotal(now: clock.now) / goal))
@@ -99,15 +102,15 @@ struct RunningTimersBar: View {
                         Circle().fill(store.color(forTask: e.taskID)).frame(width: 10, height: 10)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(store.task(e.taskID)?.name ?? "—").fontWeight(.semibold)
-                            Text(store.projectName(forTask: e.taskID)).font(.caption).foregroundStyle(.secondary)
+                            Text(store.projectName(forTask: e.taskID)).readingFont(-2).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Text(store.fmt(e.rawDuration(now: clock.now), seconds: true))
-                            .font(.title2.monospacedDigit())
+                            .readingFont(6, digits: true)
                         Button {
                             TimerControl.stop(entryID: e.id)
                         } label: {
-                            Image(systemName: "stop.circle.fill").font(.title2).foregroundStyle(.red)
+                            Image(systemName: "stop.circle.fill").readingFont(6).foregroundStyle(.red)
                         }
                         .buttonStyle(.borderless)
                         .help("Stop timer")
