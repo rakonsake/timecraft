@@ -11,5 +11,7 @@ ditto "$app" "$stage/TimeCraft.app"
 ln -s /Applications "$stage/Applications"
 cp "TIMECRAFT-0.8.md" "$stage/Getting Started.txt"
 out="build/TimeCraft-$version.dmg"
-hdiutil create -volname "TimeCraft $version" -srcfolder "$stage" -format UDZO "$out"
+hdiutil makehybrid -hfs -hfs-volume-name "TimeCraft $version" -o "$stage.dmg" "$stage"
+trap 'rm -rf "$stage" "$stage.dmg"' EXIT
+hdiutil convert "$stage.dmg" -format UDZO -o "$out"
 hdiutil verify "$out"
