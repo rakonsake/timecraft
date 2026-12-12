@@ -130,6 +130,7 @@ final class SyncEngine: ObservableObject {
             self?.syncNow()
         }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.syncNow() }
+        pollTimer?.tolerance = 3
         syncNow()
     }
 

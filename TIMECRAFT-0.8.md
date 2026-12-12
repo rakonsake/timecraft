@@ -1,4 +1,4 @@
-# TimeCraft 0.8.1 for Mac
+# TimeCraft 0.8 for Mac
 
 Open Settings with Command–Comma. In General, Open at Login reflects the system registration on this Mac. If macOS requires approval, use Open Login Items. Enable this only for the installed copy.
 
@@ -45,3 +45,7 @@ Each new automatic or manual backup has a JSON file and a matching .files folder
 If startup cannot read the database, timers, edits and sync are blocked. Use Settings → Data → Restore from Backup. Restoration preserves existing documents, adds missing files, and stops on a conflicting filename. Restored records can propagate to connected Macs. Settings → Data → Review files from deleted sessions reveals unreferenced folders in Finder for manual review.
 
 Tyme2 exports require a separate importer.
+
+## Background behaviour (0.8.2)
+
+While sync is on, a timer is recording or a focus session runs, TimeCraft asks macOS not to put it into App Nap, so sync checks, focus alarms and automatic stops happen on time. Backups run in the background and skip, then name, any attachment they cannot read.

@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 struct RecoveryView: View {
     @ObservedObject var store = Store.shared
@@ -17,22 +18,74 @@ extension Store {
     @discardableResult
     func snapshot() throws -> URL {
         guard !loadFailed else { throw TransferError("Restore your data first.") }
+        let result = try Self.writeSnapshot(data, from: folderURL, into: backupsURL)
+        reportSkipped(result.skipped)
+        return result.url
+    }
+
+    /// Shows which attachments a backup could not include. The backup itself still succeeded.
+    func reportSkipped(_ skipped: [String]) {
+        guard !skipped.isEmpty else { return }
+        let list = skipped.prefix(3).joined(separator: "; ") + (skipped.count > 3 ? " …" : "")
+        lastError = "Backup saved without \(skipped.count) attachment(s): \(list)"
+    }
+
+    struct SnapshotResult {
+        let url: URL
+        let skipped: [String]
+    }
+
+    /// Writes one backup (records + attachment copies) and touches nothing else, so it can run off the main thread.
+    /// Attachment copies are APFS clones (FileManager.copyItem), so unchanged files take no extra disk space.
+    /// A missing or unreadable attachment is skipped and reported instead of failing the whole backup.
+    static func writeSnapshot(_ data: AppData, from root: URL, into backups: URL) throws -> SnapshotResult {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy-MM-dd_HHmmss_SSS"
-        let url = backupsURL.appendingPathComponent("data-\(fmt.string(from: Date()))-bundle-\(UUID()).json")
+        let url = backups.appendingPathComponent("data-\(fmt.string(from: Date()))-bundle-\(UUID()).json")
         let sidecar = url.deletingPathExtension().appendingPathExtension("files")
         let fm = FileManager.default
+        // A private encoder: this runs on the backup queue, away from the shared one.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
         do {
+            try fm.createDirectory(at: backups, withIntermediateDirectories: true)
             try fm.createDirectory(at: sidecar, withIntermediateDirectories: false)
-            let hashes = try Transfer.hashes(in: folderURL, for: data, copyingTo: sidecar)
-            try Self.encoder.encode(hashes).write(to: sidecar.appendingPathComponent("checksums.json"), options: .atomic)
-            try Self.encoder.encode(data).write(to: url, options: .withoutOverwriting)
+            var hashes = [String: Data]()
+            var skipped = [String]()
+            for e in data.entries {
+                let files: [URL]
+                do { files = try SessionFiles.list(root, e.id) } catch {
+                    skipped.append("session \(e.id.uuidString.prefix(8)): \(error.localizedDescription)")
+                    continue
+                }
+                for file in files {
+                    let copy = SessionFiles.directory(sidecar, e.id).appendingPathComponent(file.lastPathComponent)
+                    do {
+                        try SessionFiles.copy(file, to: sidecar, id: e.id)
+                        hashes[e.id.uuidString + "/" + file.lastPathComponent] = try sha256(of: copy)
+                    } catch {
+                        try? fm.removeItem(at: copy)
+                        skipped.append("\(file.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
+            }
+            try encoder.encode(hashes).write(to: sidecar.appendingPathComponent("checksums.json"), options: .atomic)
+            try encoder.encode(data).write(to: url, options: .withoutOverwriting)
+            return SnapshotResult(url: url, skipped: skipped)
         } catch {
             try? fm.removeItem(at: sidecar)
             throw error
         }
-        return url
+    }
+
+    static func sha256(of url: URL) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let block = try handle.read(upToCount: 1_048_576), !block.isEmpty { hash.update(data: block) }
+        return Data(hash.finalize())
     }
 
     func recoverFiles(for restored: AppData, from url: URL) throws {

@@ -133,7 +133,7 @@ struct SettingsView: View {
                 LabeledContent("Data file", value: store.fileURL.path)
                 HStack {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([store.fileURL]) }
-                    Button("Back Up Now") { store.backupNow() }.disabled(store.loadFailed)
+                    Button(store.backupRunning ? "Backing Up…" : "Back Up Now") { store.backupInBackground() }.disabled(store.loadFailed || store.backupRunning)
                 }
                 AttachmentStorage()
                 Text("Every 8 hours, up to 30 backups. Keep each JSON beside its .files folder. Old backups may contain records only.")

@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Store.shared.onEntryFinished = { id in DiaryPrompter.shared.maybePrompt(entryID: id) }
         Store.shared.applyHotkeySetting()
         SyncEngine.shared.start()
+        AppActivity.watch()
         // A Mac that sleeps with a timer running: on wake, ask what to do with the sleep time,
         // using the same choices as idle detection (when idle detection is on).
         let ws = NSWorkspace.shared.notificationCenter

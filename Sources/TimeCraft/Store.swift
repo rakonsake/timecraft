@@ -124,30 +124,59 @@ final class Store: ObservableObject {
         }
     }
 
-    func backupFiles() -> [URL] {
-        let urls = (try? FileManager.default.contentsOfDirectory(at: backupsURL, includingPropertiesForKeys: nil)) ?? []
+    func backupFiles() -> [URL] { Self.backupFiles(in: backupsURL) }
+
+    static func backupFiles(in folder: URL) -> [URL] {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return urls.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
-    /// Backs up at most every 8 hours, keeping the newest 30 copies.
+    /// Keeps the newest 30 backups. Safe to call from any thread, and twice at once.
+    static func pruneBackups(in folder: URL) {
+        for old in backupFiles(in: folder).dropFirst(30) {
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.removeItem(at: old.deletingPathExtension().appendingPathExtension("files"))
+        }
+    }
+
+    private static let backupQueue = DispatchQueue(label: "local.timecraft.backup", qos: .utility)
+    @Published private(set) var backupRunning = false
+
+    /// Backs up at most every 8 hours, keeping the newest 30 copies. Runs in the background
+    /// so copying and checking large attachments never freezes the window.
     func backupIfNeeded() {
         if let newest = backupFiles().first,
            let date = (try? newest.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
            Date().timeIntervalSince(date) < 8 * 3600 {
             return
         }
-        backupNow()
+        backupInBackground()
     }
 
+    func backupInBackground() {
+        guard !loadFailed, !backupRunning else { return }
+        backupRunning = true
+        let snapshotData = data, root = folderURL, backups = backupsURL
+        Self.backupQueue.async {
+            let result = Result { try Store.writeSnapshot(snapshotData, from: root, into: backups) }
+            Store.pruneBackups(in: backups)
+            DispatchQueue.main.async {
+                self.backupRunning = false
+                switch result {
+                case .success(let r): self.reportSkipped(r.skipped)
+                case .failure(let error): self.lastError = "Backup failed: " + error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// Synchronous backup, for steps that must not go ahead without one (connecting sync).
     @discardableResult
     func backupNow() -> Bool {
         guard !loadFailed else { return false }
         do {
             try snapshot()
-            for old in backupFiles().dropFirst(30) {
-                try FileManager.default.removeItem(at: old)
-                try? FileManager.default.removeItem(at: old.deletingPathExtension().appendingPathExtension("files"))
-            }
+            Self.pruneBackups(in: backupsURL)
             return true
         } catch {
             lastError = "Backup failed: " + error.localizedDescription
