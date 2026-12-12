@@ -1,0 +1,371 @@
+import Foundation
+
+enum RoundingMethod: String, Codable, CaseIterable, Identifiable {
+    case none, down, up, nearest
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .none: return "No rounding"
+        case .down: return "Round down"
+        case .up: return "Round up"
+        case .nearest: return "Round to nearest"
+        }
+    }
+}
+
+enum TimeFormat: String, Codable, CaseIterable, Identifiable {
+    case hoursMinutes, decimal
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .hoursMinutes: return "Hours:Minutes (8:02)"
+        case .decimal: return "Decimal (8.03 h)"
+        }
+    }
+}
+
+struct Client: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var name: String
+    var notes: String = ""
+}
+
+struct Project: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var clientID: UUID?
+    var name: String
+    var colorHex: String = "#3B82F6"
+    var defaultHourlyRate: Double = 0
+    var defaultRoundingMinutes: Int = 0
+    var defaultRoundingMethod: RoundingMethod = .none
+    var plannedHours: Double?
+    var plannedBudget: Double?
+    var startDate: Date?
+    var dueDate: Date?
+    var notes: String = ""
+    var archived: Bool = false
+    var createdAt: Date = Date()
+}
+
+struct TaskItem: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var projectID: UUID
+    var name: String
+    var billable: Bool = true
+    /// nil = use the project's default hourly rate
+    var hourlyRate: Double?
+    /// nil = use the project's default rounding
+    var roundingMethod: RoundingMethod?
+    var roundingMinutes: Int?
+    var plannedHours: Double?
+    var dueDate: Date?
+    var completed: Bool = false
+    var notes: String = ""
+    var createdAt: Date = Date()
+    /// How many focus intervals you expect this task to take (optional).
+    var estimatedIntervals: Int?
+
+    init(id: UUID = UUID(), projectID: UUID, name: String, billable: Bool = true) {
+        self.id = id
+        self.projectID = projectID
+        self.name = name
+        self.billable = billable
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        projectID = try c.decode(UUID.self, forKey: .projectID)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        billable = try c.decodeIfPresent(Bool.self, forKey: .billable) ?? true
+        hourlyRate = try c.decodeIfPresent(Double.self, forKey: .hourlyRate)
+        roundingMethod = try c.decodeIfPresent(RoundingMethod.self, forKey: .roundingMethod)
+        roundingMinutes = try c.decodeIfPresent(Int.self, forKey: .roundingMinutes)
+        plannedHours = try c.decodeIfPresent(Double.self, forKey: .plannedHours)
+        dueDate = try c.decodeIfPresent(Date.self, forKey: .dueDate)
+        completed = try c.decodeIfPresent(Bool.self, forKey: .completed) ?? false
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        estimatedIntervals = try c.decodeIfPresent(Int.self, forKey: .estimatedIntervals)
+    }
+}
+
+struct TimeEntry: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var taskID: UUID
+    var start: Date
+    /// nil while the timer is running
+    var end: Date?
+    var note: String = ""
+    var billed: Bool = false
+    var paid: Bool = false
+    /// Private work-diary text. Never exported.
+    var diary: String = ""
+    /// Self-rated focus, 1-5. nil = not rated.
+    var rating: Int?
+
+    var isRunning: Bool { end == nil }
+
+    init(id: UUID = UUID(), taskID: UUID, start: Date, end: Date?, note: String = "") {
+        self.id = id
+        self.taskID = taskID
+        self.start = start
+        self.end = end
+        self.note = note
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        taskID = try c.decode(UUID.self, forKey: .taskID)
+        start = try c.decode(Date.self, forKey: .start)
+        end = try c.decodeIfPresent(Date.self, forKey: .end)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        billed = try c.decodeIfPresent(Bool.self, forKey: .billed) ?? false
+        paid = try c.decodeIfPresent(Bool.self, forKey: .paid) ?? false
+        diary = try c.decodeIfPresent(String.self, forKey: .diary) ?? ""
+        rating = try c.decodeIfPresent(Int.self, forKey: .rating)
+    }
+
+    func rawDuration(now: Date = Date()) -> TimeInterval {
+        max(0, (end ?? now).timeIntervalSince(start))
+    }
+
+    static func manual(taskID: UUID) -> TimeEntry {
+        let now = Date()
+        let cal = Calendar.current
+        let minute = cal.component(.minute, from: now)
+        let end = cal.date(bySetting: .second, value: 0, of: now)?.addingTimeInterval(-Double(minute % 5) * 60) ?? now
+        return TimeEntry(taskID: taskID, start: end.addingTimeInterval(-3600), end: end)
+    }
+}
+
+struct AppSettings: Codable, Equatable {
+    var allowSimultaneousTimers = false
+    /// 0 = never stop for idle
+    var idleTimeoutMinutes = 0
+    var menuShowRunningTime = true
+    var menuShowDailyTotal = false
+    var menuShowTaskName = false
+    var currencyCode = Locale.current.currency?.identifier ?? "USD"
+    var timeFormat: TimeFormat = .hoursMinutes
+    var workingDayHours: Double = 8
+    /// Entries shorter than this (seconds) are discarded when a timer stops. 0 = keep all.
+    var ignoreShorterThanSeconds = 0
+    var hotkeyEnabled = true
+    var showRevenue = true
+    var focus = FocusSettings()
+    var diaryPrompt: DiaryPromptMode = .always
+
+    init() {}
+
+    // Tolerant decoding so new settings never break an old data file.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings.defaults
+        allowSimultaneousTimers = try c.decodeIfPresent(Bool.self, forKey: .allowSimultaneousTimers) ?? d.allowSimultaneousTimers
+        idleTimeoutMinutes = try c.decodeIfPresent(Int.self, forKey: .idleTimeoutMinutes) ?? d.idleTimeoutMinutes
+        menuShowRunningTime = try c.decodeIfPresent(Bool.self, forKey: .menuShowRunningTime) ?? d.menuShowRunningTime
+        menuShowDailyTotal = try c.decodeIfPresent(Bool.self, forKey: .menuShowDailyTotal) ?? d.menuShowDailyTotal
+        menuShowTaskName = try c.decodeIfPresent(Bool.self, forKey: .menuShowTaskName) ?? d.menuShowTaskName
+        currencyCode = try c.decodeIfPresent(String.self, forKey: .currencyCode) ?? d.currencyCode
+        timeFormat = try c.decodeIfPresent(TimeFormat.self, forKey: .timeFormat) ?? d.timeFormat
+        workingDayHours = try c.decodeIfPresent(Double.self, forKey: .workingDayHours) ?? d.workingDayHours
+        ignoreShorterThanSeconds = try c.decodeIfPresent(Int.self, forKey: .ignoreShorterThanSeconds) ?? d.ignoreShorterThanSeconds
+        hotkeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .hotkeyEnabled) ?? d.hotkeyEnabled
+        showRevenue = try c.decodeIfPresent(Bool.self, forKey: .showRevenue) ?? d.showRevenue
+        focus = try c.decodeIfPresent(FocusSettings.self, forKey: .focus) ?? d.focus
+        diaryPrompt = try c.decodeIfPresent(DiaryPromptMode.self, forKey: .diaryPrompt) ?? d.diaryPrompt
+    }
+
+    static let defaults = AppSettings()
+}
+
+struct AppData: Codable {
+    var version = 1
+    var clients: [Client] = []
+    var projects: [Project] = []
+    var tasks: [TaskItem] = []
+    var entries: [TimeEntry] = []
+    var settings = AppSettings()
+    var lastTaskID: UUID?
+    var focusIntervals: [FocusInterval] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        clients = try c.decodeIfPresent([Client].self, forKey: .clients) ?? []
+        projects = try c.decodeIfPresent([Project].self, forKey: .projects) ?? []
+        tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
+        entries = try c.decodeIfPresent([TimeEntry].self, forKey: .entries) ?? []
+        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+        lastTaskID = try c.decodeIfPresent(UUID.self, forKey: .lastTaskID)
+        focusIntervals = try c.decodeIfPresent([FocusInterval].self, forKey: .focusIntervals) ?? []
+    }
+}
+
+enum Rounding {
+    static func apply(_ t: TimeInterval, minutes: Int, method: RoundingMethod) -> TimeInterval {
+        guard minutes > 0, method != .none else { return t }
+        let unit = Double(minutes * 60)
+        let q = t / unit
+        switch method {
+        case .none: return t
+        case .down: return floor(q) * unit
+        case .up: return ceil(q) * unit
+        case .nearest: return q.rounded() * unit
+        }
+    }
+}
+
+// MARK: Focus sessions
+
+enum FocusPhase: String, Codable, CaseIterable {
+    case work, shortBreak, longBreak
+
+    var title: String {
+        switch self {
+        case .work: return "Focus"
+        case .shortBreak: return "Short break"
+        case .longBreak: return "Long break"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .work: return "brain.head.profile"
+        case .shortBreak: return "cup.and.saucer"
+        case .longBreak: return "figure.walk"
+        }
+    }
+}
+
+struct FocusInterval: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var taskID: UUID?
+    var phase: FocusPhase
+    var start: Date
+    var end: Date
+    /// false when skipped or stopped early
+    var completed: Bool
+    /// Time entries recorded during this interval (one per resume after a pause).
+    var entryIDs: [UUID] = []
+
+    init(id: UUID = UUID(), taskID: UUID?, phase: FocusPhase, start: Date, end: Date, completed: Bool, entryIDs: [UUID] = []) {
+        self.id = id
+        self.taskID = taskID
+        self.phase = phase
+        self.start = start
+        self.end = end
+        self.completed = completed
+        self.entryIDs = entryIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        taskID = try c.decodeIfPresent(UUID.self, forKey: .taskID)
+        phase = try c.decodeIfPresent(FocusPhase.self, forKey: .phase) ?? .work
+        start = try c.decode(Date.self, forKey: .start)
+        end = try c.decodeIfPresent(Date.self, forKey: .end) ?? start
+        completed = try c.decodeIfPresent(Bool.self, forKey: .completed) ?? false
+        entryIDs = try c.decodeIfPresent([UUID].self, forKey: .entryIDs) ?? []
+    }
+}
+
+struct FocusPreset: Identifiable, Codable, Equatable, Hashable {
+    var id = UUID()
+    var name: String
+    var workMinutes = 25
+    var shortBreakMinutes = 5
+    var longBreakMinutes = 15
+    var intervalsBeforeLongBreak = 4
+
+    var summary: String { "\(workMinutes)/\(shortBreakMinutes) min" }
+
+    static func defaults(work: Int = 25, short: Int = 5, long: Int = 15, every: Int = 4) -> [FocusPreset] {
+        [FocusPreset(name: "Pomodoro", workMinutes: work, shortBreakMinutes: short, longBreakMinutes: long, intervalsBeforeLongBreak: every),
+         FocusPreset(name: "Deep work", workMinutes: 50, shortBreakMinutes: 10, longBreakMinutes: 20, intervalsBeforeLongBreak: 3)]
+    }
+}
+
+struct FocusSettings: Codable, Equatable {
+    /// Named interval settings you pick from when starting a timer.
+    var presets: [FocusPreset] = FocusPreset.defaults()
+    var selectedPresetID: UUID?
+    /// When on, pressing play on a task starts a focus session with the selected preset.
+    var focusOnStart = false
+    // Legacy single-preset values (v0.2); kept only to migrate into the first preset.
+    var workMinutes = 25
+    var shortBreakMinutes = 5
+    var longBreakMinutes = 15
+    var intervalsBeforeLongBreak = 4
+    var dailyTarget = 8
+    var autoStartBreaks = true
+    var autoStartWork = false
+    var alarmSound = "Glass"
+    var alarmVolume: Double = 0.8
+    var tickingEnabled = false
+    var tickingVolume: Double = 0.15
+    var tickDuringBreaks = false
+    var showNotifications = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = FocusSettings()
+        workMinutes = try c.decodeIfPresent(Int.self, forKey: .workMinutes) ?? d.workMinutes
+        shortBreakMinutes = try c.decodeIfPresent(Int.self, forKey: .shortBreakMinutes) ?? d.shortBreakMinutes
+        longBreakMinutes = try c.decodeIfPresent(Int.self, forKey: .longBreakMinutes) ?? d.longBreakMinutes
+        intervalsBeforeLongBreak = try c.decodeIfPresent(Int.self, forKey: .intervalsBeforeLongBreak) ?? d.intervalsBeforeLongBreak
+        dailyTarget = try c.decodeIfPresent(Int.self, forKey: .dailyTarget) ?? d.dailyTarget
+        autoStartBreaks = try c.decodeIfPresent(Bool.self, forKey: .autoStartBreaks) ?? d.autoStartBreaks
+        autoStartWork = try c.decodeIfPresent(Bool.self, forKey: .autoStartWork) ?? d.autoStartWork
+        alarmSound = try c.decodeIfPresent(String.self, forKey: .alarmSound) ?? d.alarmSound
+        alarmVolume = try c.decodeIfPresent(Double.self, forKey: .alarmVolume) ?? d.alarmVolume
+        tickingEnabled = try c.decodeIfPresent(Bool.self, forKey: .tickingEnabled) ?? d.tickingEnabled
+        tickingVolume = try c.decodeIfPresent(Double.self, forKey: .tickingVolume) ?? d.tickingVolume
+        tickDuringBreaks = try c.decodeIfPresent(Bool.self, forKey: .tickDuringBreaks) ?? d.tickDuringBreaks
+        showNotifications = try c.decodeIfPresent(Bool.self, forKey: .showNotifications) ?? d.showNotifications
+        let decodedPresets = try c.decodeIfPresent([FocusPreset].self, forKey: .presets) ?? []
+        presets = decodedPresets.isEmpty
+            ? FocusPreset.defaults(work: workMinutes, short: shortBreakMinutes, long: longBreakMinutes, every: intervalsBeforeLongBreak)
+            : decodedPresets
+        selectedPresetID = try c.decodeIfPresent(UUID.self, forKey: .selectedPresetID)
+        focusOnStart = try c.decodeIfPresent(Bool.self, forKey: .focusOnStart) ?? d.focusOnStart
+    }
+
+    var selectedPreset: FocusPreset {
+        presets.first { $0.id == selectedPresetID } ?? presets.first ?? FocusPreset(name: "Pomodoro")
+    }
+
+    func preset(_ id: UUID?) -> FocusPreset {
+        presets.first { $0.id == id } ?? selectedPreset
+    }
+
+    static let alarmSounds = ["Glass", "Hero", "Ping", "Purr", "Submarine", "Blow", "Bottle", "Frog", "Funk", "Morse", "Pop", "Sosumi", "Tink", "Basso"]
+}
+
+enum DiaryPromptMode: String, Codable, CaseIterable, Identifiable {
+    case always, over5, over15, never
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .always: return "After every recording"
+        case .over5: return "For recordings over 5 minutes"
+        case .over15: return "For recordings over 15 minutes"
+        case .never: return "Never"
+        }
+    }
+    var minimumSeconds: TimeInterval? {
+        switch self {
+        case .always: return 0
+        case .over5: return 300
+        case .over15: return 900
+        case .never: return nil
+        }
+    }
+}
