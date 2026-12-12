@@ -33,7 +33,7 @@ final class Store: ObservableObject {
     var onSaved: (() -> Void)?
     /// True when data.json existed but could not be read. Sync must not push in this state,
     /// or the empty data would be sent out as deletions to other Macs.
-    private(set) var loadFailed = false
+    @Published private(set) var loadFailed = false
 
     let folderURL: URL
     let fileURL: URL
@@ -85,6 +85,14 @@ final class Store: ObservableObject {
         rebuildIndexes()
         guard !loadFailed else { return }
         pruneOrphanFocusIntervals()
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            do { try Self.encoder.encode(data).write(to: fileURL, options: .withoutOverwriting) }
+            catch {
+                loadFailed = true
+                lastError = "Could not create data file: " + error.localizedDescription
+                return
+            }
+        }
         backupIfNeeded()
     }
 
@@ -131,28 +139,27 @@ final class Store: ObservableObject {
         backupNow()
     }
 
-    func backupNow() {
-        guard !loadFailed else { return }
-        saveNow()
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd_HHmmss"
-        let dest = backupsURL.appendingPathComponent("data-\(f.string(from: Date())).json")
-        try? FileManager.default.copyItem(at: fileURL, to: dest)
-        for old in backupFiles().dropFirst(30) {
-            try? FileManager.default.removeItem(at: old)
+    @discardableResult
+    func backupNow() -> Bool {
+        guard !loadFailed else { return false }
+        do {
+            try snapshot()
+            for old in backupFiles().dropFirst(30) {
+                try FileManager.default.removeItem(at: old)
+                try? FileManager.default.removeItem(at: old.deletingPathExtension().appendingPathExtension("files"))
+            }
+            return true
+        } catch {
+            lastError = "Backup failed: " + error.localizedDescription
+            return false
         }
     }
 
     func restore(from url: URL) throws {
         let raw = try Data(contentsOf: url)
         let restored = try Self.checkedData(raw)
-        if !loadFailed {
-            let stamp = DateFormatter()
-            stamp.dateFormat = "yyyy-MM-dd_HHmmss"
-            let snapshot = backupsURL.appendingPathComponent("data-\(stamp.string(from: Date()))-restore-\(UUID()).json")
-            try Self.encoder.encode(data).write(to: snapshot, options: .withoutOverwriting)
-        }
+        if !loadFailed { try snapshot() }
+        try recoverFiles(for: restored, from: url)
         try raw.write(to: fileURL, options: .atomic)
         data = restored
         lastError = nil
@@ -292,7 +299,7 @@ final class Store: ObservableObject {
     }
 
     func start(taskID: UUID, at date: Date = Date()) {
-        guard task(taskID) != nil, runningEntry(for: taskID) == nil else { return }
+        guard !loadFailed, task(taskID) != nil, runningEntry(for: taskID) == nil else { return }
         if !data.settings.allowSimultaneousTimers {
             stopAll(at: date)
         }
@@ -354,7 +361,7 @@ final class Store: ObservableObject {
     }
 
     func applyHotkeySetting() {
-        if data.settings.hotkeyEnabled {
+        if !loadFailed && data.settings.hotkeyEnabled {
             HotKeyManager.shared.register()
         } else {
             HotKeyManager.shared.unregister()

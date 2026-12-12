@@ -112,7 +112,7 @@ struct DiaryPromptView: View {
                 .readingFont(0)
                 .frame(minHeight: 110)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
-            Text("Excluded from report CSV and JSON. Included in sync, backups and diary exports.")
+            Text("Excluded from report CSV and JSON. Included in backups and diary exports. Check Sync settings for sharing.")
                 .readingFont(-2).foregroundStyle(.secondary)
             HStack {
                 Text("Focus")

@@ -57,7 +57,7 @@ final class FocusEngine: ObservableObject {
     // MARK: Controls
 
     func startWork(taskID: UUID?, presetID: UUID? = nil) {
-        guard settings.enabled else { return }
+        guard !store.loadFailed, settings.enabled else { return }
         requestNotificationsIfNeeded()
         if isActive { finishCurrentWithoutAdvancing() }
         cycleCount = 0

@@ -10,7 +10,7 @@ struct SettingsView: View {
     @ObservedObject private var engine = FocusEngine.shared
     @State private var loginMessage = ""
     var body: some View {
-        TabView {
+        if store.loadFailed { dataTab.frame(width: 620, height: 530) } else { TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "textformat.size") }
             focusTab.tabItem { Label("Focus", systemImage: "timer") }
@@ -18,7 +18,7 @@ struct SettingsView: View {
             SyncSettingsView().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
             dataTab.tabItem { Label("Data", systemImage: "externaldrive") }
         }
-        .frame(width: 690, height: 610)
+        .frame(width: 690, height: 610) }
     }
 
     private func refreshLogin() {
@@ -133,15 +133,17 @@ struct SettingsView: View {
                 LabeledContent("Data file", value: store.fileURL.path)
                 HStack {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([store.fileURL]) }
-                    Button("Back Up Now") { store.backupNow() }
+                    Button("Back Up Now") { store.backupNow() }.disabled(store.loadFailed)
                 }
-                Text("TimeCraft saves a backup every 8 hours and keeps the newest 30.")
+                AttachmentStorage()
+                Text("Every 8 hours, up to 30 backups. Keep each JSON beside its .files folder. Old backups may contain records only.")
                     .readingFont(-2).foregroundStyle(.secondary)
             }
+            if let error = store.lastError { Text(error).foregroundStyle(.red) }
             MigrationControls()
             Section("Restore") {
                 Button("Restore from Backup…") { restore() }
-                Text("Your current data is backed up first, so a restore can be undone.")
+                Text(store.loadFailed ? "Choose a known good backup to resume." : "Current records and files are backed up first.")
                     .readingFont(-2).foregroundStyle(.secondary)
             }
         }
@@ -154,9 +156,14 @@ struct SettingsView: View {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard confirm("Restore from “\(url.lastPathComponent)”?", "This replaces all current data. Your current data is backed up first.", button: "Restore") else { return }
+        guard store.runningEntries.isEmpty && !engine.isActive else {
+            store.lastError = "End timers and Focus before restoring."
+            return
+        }
+        guard confirm("Restore from “\(url.lastPathComponent)”?", "This replaces all records. Existing documents are preserved. A connected Mac will sync the restored records.", button: "Restore") else { return }
         do {
             try store.restore(from: url)
+            store.applyHotkeySetting()
         } catch {
             store.lastError = "Restore failed: \(error.localizedDescription)"
         }

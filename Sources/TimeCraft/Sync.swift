@@ -42,6 +42,7 @@ final class SyncEngine: ObservableObject {
     }
 
     struct State: Codable {
+        var shareDiary: Bool?
         var folderPath: String?
         var deviceID = UUID().uuidString.lowercased()
         var hardwareID = ""
@@ -66,6 +67,25 @@ final class SyncEngine: ObservableObject {
         allowMassDeleteOnce = true
         heldDeletions = nil
         syncNow()
+    }
+
+    @Published private(set) var shareDiary = false
+
+    func setDiarySharing(_ value: Bool) {
+        guard value != shareDiary else { return }
+        state.shareDiary = value
+        shareDiary = value
+        if !value {
+            // Changing privacy alone must never publish a blank replacement.
+            for e in Store.shared.data.entries {
+                let key = "entry:" + e.id.uuidString.lowercased()
+                if let full = try? Self.recordEncoder.encode(e), state.stamps[key]?.h == Self.hash(full),
+                   let redacted = Self.entryJSON(e, share: false) {
+                    state.stamps[key]?.h = Self.hash(redacted)
+                }
+            }
+        }
+        saveState()
     }
 
     private var state: State
@@ -95,6 +115,7 @@ final class SyncEngine: ObservableObject {
             s.offsets = [:]
         }
         state = s
+        shareDiary = s.shareDiary ?? (s.folderPath != nil)
         folderURL = s.folderPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
         lastSync = s.lastSync
         devices = s.devices
@@ -122,7 +143,8 @@ final class SyncEngine: ObservableObject {
             lastError = "Could not use that folder: \(error.localizedDescription)"
             return target
         }
-        Store.shared.backupNow()
+        guard Store.shared.backupNow() else { lastError = "Backup failed. Sync was not connected."; return target }
+        state.shareDiary = shareDiary
         // A fresh join: forget what this device knew about any earlier folder.
         state.folderPath = target.path
         state.stamps = [:]
@@ -161,7 +183,7 @@ final class SyncEngine: ObservableObject {
         defer { isSyncing = false }
         lastError = nil
         pushLocalChanges()
-        guard !Store.shared.loadFailed else { return }
+        guard !Store.shared.loadFailed, lastError == nil else { return }
         pullRemoteChanges()
         if lastError == nil {
             state.lastSync = Date()
@@ -183,7 +205,7 @@ final class SyncEngine: ObservableObject {
         var newStamps: [String: Stamp] = [:]
         var present = Set<String>()
 
-        for r in SyncEngine.records(of: data) {
+        for r in SyncEngine.records(of: data, share: shareDiary) {
             present.insert(r.key)
             let h = SyncEngine.hash(r.json)
             let old = state.stamps[r.key]
@@ -236,6 +258,7 @@ final class SyncEngine: ObservableObject {
             lastError = "Could not read the sync folder: \(error.localizedDescription)"
             return
         }
+        let previous = state
         var data = Store.shared.data
         var changed = false
         var devs = state.devices
@@ -264,9 +287,10 @@ final class SyncEngine: ObservableObject {
                 if del {
                     if SyncEngine.remove(kind: kind, id: id, from: &data) { changed = true }
                 } else {
-                    guard let rec = obj["rec"],
+                    guard let rec = obj["rec"] as? [String: Any],
+                          let recID = rec["id"] as? String, recID.lowercased() == id.lowercased(),
                           let recData = try? JSONSerialization.data(withJSONObject: rec),
-                          let json = SyncEngine.put(kind: kind, json: recData, into: &data) else { continue }
+                          let json = SyncEngine.put(kind: kind, json: recData, into: &data, share: shareDiary) else { continue }
                     incoming.h = SyncEngine.hash(json)
                     changed = true
                 }
@@ -276,7 +300,19 @@ final class SyncEngine: ObservableObject {
         }
         state.devices = devs
         devices = devs
-        if changed { Store.shared.data = data }
+        if changed {
+            do {
+                let raw = try Store.encoder.encode(data)
+                _ = try Store.checkedData(raw)
+                try raw.write(to: Store.shared.fileURL, options: .atomic)
+                Store.shared.data = data
+            } catch {
+                state = previous
+                devices = previous.devices
+                lastError = "Cannot apply remote changes: " + error.localizedDescription
+                return
+            }
+        }
         saveState()
     }
 
@@ -290,7 +326,7 @@ final class SyncEngine: ObservableObject {
     }
 
     /// The synced collections. Settings and the last-used task stay per device.
-    private static func records(of d: AppData) -> [Record] {
+    private static func records(of d: AppData, share: Bool) -> [Record] {
         var out: [Record] = []
         func add<T: Encodable & Identifiable>(_ kind: String, _ items: [T]) where T.ID == UUID {
             for item in items {
@@ -302,13 +338,26 @@ final class SyncEngine: ObservableObject {
         add("client", d.clients)
         add("project", d.projects)
         add("task", d.tasks)
-        add("entry", d.entries)
+        for entry in d.entries {
+            if let json = entryJSON(entry, share: share) {
+                out.append(Record(kind: "entry", id: entry.id.uuidString.lowercased(), json: json))
+            }
+        }
         add("focus", d.focusIntervals)
         return out
     }
 
+    static func entryJSON(_ entry: TimeEntry, share: Bool) -> Data? {
+        guard let raw = try? recordEncoder.encode(entry) else { return nil }
+        if share { return raw }
+        guard var fields = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else { return nil }
+        fields.removeValue(forKey: "diary")
+        fields.removeValue(forKey: "rating")
+        return try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
     /// Inserts or replaces a record. Returns the record re-encoded the way this app encodes it, or nil if unreadable.
-    private static func put(kind: String, json: Data, into d: inout AppData) -> Data? {
+    static func put(kind: String, json: Data, into d: inout AppData, share: Bool) -> Data? {
         func upsert<T: Codable & Identifiable>(_ type: T.Type, _ list: inout [T]) -> Data? {
             guard let item = try? Store.decoder.decode(T.self, from: json) else { return nil }
             if let i = list.firstIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
@@ -318,7 +367,16 @@ final class SyncEngine: ObservableObject {
         case "client": return upsert(Client.self, &d.clients)
         case "project": return upsert(Project.self, &d.projects)
         case "task": return upsert(TaskItem.self, &d.tasks)
-        case "entry": return upsert(TimeEntry.self, &d.entries)
+        case "entry":
+            guard var entry = try? Store.decoder.decode(TimeEntry.self, from: json),
+                  let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else { return nil }
+            let index = d.entries.firstIndex { $0.id == entry.id }
+            if !share || fields["diary"] == nil {
+                entry.diary = index.map { d.entries[$0].diary } ?? ""
+                entry.rating = index.flatMap { d.entries[$0].rating }
+            }
+            if let index { d.entries[index] = entry } else { d.entries.append(entry) }
+            return entryJSON(entry, share: share)
         case "focus": return upsert(FocusInterval.self, &d.focusIntervals)
         default: return nil
         }

@@ -10,7 +10,7 @@ struct TimeCraftApp: App {
 
     var body: some Scene {
         WindowGroup("TimeCraft", id: "main") {
-            MainView().readingFont()
+            Group { if store.loadFailed { RecoveryView() } else { MainView().readingFont() } }
                 .environmentObject(store)
                 .environmentObject(clock)
                 .environmentObject(focus)
@@ -19,10 +19,10 @@ struct TimeCraftApp: App {
         .commands {
             CommandMenu("Timer") {
                 Button("Start / Stop Last Task") { TimerControl.toggleLast() }
-                    .keyboardShortcut("t", modifiers: [.command, .shift])
+                    .keyboardShortcut("t", modifiers: [.command, .shift]).disabled(store.loadFailed)
                 Button("Start / Pause Focus Session") { FocusEngine.shared.toggleFromMenu() }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
-                    .disabled(!store.data.settings.focus.enabled)
+                    .disabled(store.loadFailed || !store.data.settings.focus.enabled)
                 Button("Stop All Timers") { TimerControl.stopAll() }
                     .keyboardShortcut(".", modifiers: [.command])
                     .disabled(store.runningEntries.isEmpty && !focus.isActive)
@@ -30,7 +30,7 @@ struct TimeCraftApp: App {
         }
 
         MenuBarExtra {
-            MenuBarView().readingFont()
+            Group { if store.loadFailed { RecoveryView() } else { MenuBarView().readingFont() } }
                 .environmentObject(store)
                 .environmentObject(clock)
                 .environmentObject(focus)

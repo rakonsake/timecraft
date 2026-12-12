@@ -78,10 +78,7 @@ struct Transfer: Codable {
 
     static func install(_ incoming: AppData, from folder: URL, store: Store) throws {
         let merged = merge(incoming, into: store.data)
-        let stamp = DateFormatter()
-        stamp.dateFormat = "yyyy-MM-dd_HHmmss"
-        let snapshot = store.backupsURL.appendingPathComponent("data-\(stamp.string(from: Date()))-before-import-\(UUID()).json")
-        try Store.encoder.encode(store.data).write(to: snapshot, options: .withoutOverwriting)
+        try store.snapshot()
         var created = [URL]()
         do {
             for entry in incoming.entries {
@@ -110,9 +107,16 @@ struct Transfer: Codable {
 struct MigrationControls: View {
     @EnvironmentObject var store: Store
     @State private var message = ""
+    @State private var vaultOpen = false
+    @State private var importingVault = false
     var body: some View {
         Section("Transfer between Macs") {
-            Text("Includes diary and local files. Keep the folder private. Import keeps existing IDs and local settings. Automatic JSON backups exclude files.").readingFont(-2)
+            HStack {
+                Button("Export Encrypted…") { importingVault = false; vaultOpen = true }
+                Button("Import Encrypted…") { importingVault = true; vaultOpen = true }
+            }.disabled(store.loadFailed)
+            .sheet(isPresented: $vaultOpen) { VaultPanel(importing: importingVault) }
+            Text("Folder transfers below are unencrypted and include diary and files. Import keeps existing IDs and local settings.").readingFont(-2)
             HStack {
                 Button("Export Folder…") { choose(false) }
                 Button("Import Folder…") { choose(true) }
@@ -130,10 +134,11 @@ struct MigrationControls: View {
             if importing {
                 let d = try Transfer.read(url)
                 let count = Transfer.merge(d, into: store.data).entries.count - store.data.entries.count
-                guard confirm("Import \(count) new sessions and missing records?", "A snapshot will be saved first. Connected Macs will receive imported records, including diary text. Files stay local.", button: "Import") else { return }
+                guard confirm("Import \(count) new sessions and missing records?", "A snapshot will be saved first. Connected Macs receive records according to Sync settings. Files stay local.", button: "Import") else { return }
                 try Transfer.install(d, from: url, store: store)
                 message = "Import complete."
             } else {
+                guard confirm("Export without a password?", "Anyone with this folder can read your diary and files.", button: "Export Folder") else { return }
                 let folder = try Transfer.export(store.data, from: store.folderURL, to: url)
                 NSWorkspace.shared.activateFileViewerSelecting([folder])
                 message = "Exported " + folder.lastPathComponent

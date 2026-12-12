@@ -1,4 +1,4 @@
-# TimeCraft 0.8.0 for Mac
+# TimeCraft 0.8.1 for Mac
 
 Open Settings with Command–Comma. In General, Open at Login reflects the system registration on this Mac. If macOS requires approval, use Open Login Items. Enable this only for the installed copy.
 
@@ -10,7 +10,7 @@ In Appearance, choose an installed font and a base size of 13–20 points. Small
 
 ## Reviewing work
 
-In Reports, choose a period, expand Sessions · comments and files and select Review. The work note appears in CSV and JSON entry reports. Diary text and the optional rating stay out of those reports. Diary text travels with record sync, full transfers, backups and explicit diary exports. Save commits text and rating edits. Skip discards those edits.
+In Reports, choose a period, expand Sessions · comments and files and select Review. The work note appears in CSV and JSON entry reports. Diary text and the optional rating stay out of those reports. Diary text is included in full transfers, backups and explicit diary exports. Record sync follows Settings → Sync → Sync diary text and ratings. Save commits text and rating edits. Skip discards those edits.
 
 Use Attach copies for documents such as TXT, Markdown, Word, PowerPoint, spreadsheets, PDF and images. Select a filename to reveal the copy in Finder. Attaching and moving copies to Trash take effect immediately, even if you skip text edits. A session cannot hold two files of the same name.
 
@@ -18,12 +18,30 @@ Copies live under ~/Library/Application Support/TimeCraft/Attachments/<session U
 
 Daily summaries and charts split time at local midnight, allocating rounding once across all days. A 23:30–00:30 session contributes half an hour to each day with rounding off. Entry CSV, entry JSON and billing use the whole session on its start date. Use Summary CSV for daily allocations.
 
-## Moving to another Mac
+## Private transfer between Macs
+
+Prefer Settings → Data → Export Encrypted. Stop all timers and choose a password of 12 characters or more. Move the .tcvault to the other Mac and use Import Encrypted in 0.8.1. Store the password separately. There is no password reset. A vault contains records, diary and session documents. Archives have a 128 MiB payload limit. Import adds missing IDs and files and preserves local settings and records. Plaintext documents are staged privately during import. Only import archives you trust.
+
+## Moving to another Mac with a plain folder
 
 1. Stop timers. In Settings › Data select Export Folder and choose a destination outside the live data and sync folders.
 2. Move the entire new TimeCraft-… folder to the other Mac. Keep it private. The folder is unencrypted. The JSON manifest contains a complete database snapshot, including diary and settings, and SHA-256 file checksums. Only documents for existing entries are included.
-3. In TimeCraft 0.8.0 choose Settings › Data › Import Folder and select that folder. Check the new session count before confirming. Verify a few sessions and files before disposing of the source copy.
+3. In TimeCraft 0.8.1 choose Settings › Data › Import Folder and select that folder. Check the new session count before confirming. Verify a few sessions and files before disposing of the source copy.
 
-Import adds missing clients, projects, tasks, entries and focus history by ID. Matching local records and preferences win. Names alone do not identify duplicates. A differently edited file with the same name in the same session stops the import. The importer checks file contents and saves a database snapshot first. Only import trusted folders. On a connected Mac the new records can then sync. Attachments require a folder transfer on each Mac.
+Import adds missing clients, projects, tasks, entries and focus history by ID. Matching local records and preferences win. Names alone do not identify duplicates. A differently edited file with the same name in the same session stops the import. The importer checks file contents and saves a database snapshot first. Only import trusted folders. On a connected Mac the new records can then sync. Documents can also be exchanged separately.
 
-Automatic JSON backups cover records only. Keep separate copies of transfer folders to protect documents. Large transfers may temporarily pause the interface. This format is for TimeCraft. Tyme2 exports require a separate importer.
+## Sync privacy
+
+Update all Macs to 0.8.1 before using the diary switch. Older versions can overwrite diary text when reading a record with no diary field. Existing connected installations retain their previous sharing behavior. New connections on fresh installations default to private. Check each Mac's setting before connecting or changing folders.
+
+With sharing off, outgoing records omit diary and rating. Incoming record updates preserve the local diary and rating. Work notes and deletion of entire sessions still sync. Previously written change logs and backups are unaffected. Turning sharing on can publish existing local diaries. Shared folders and local backups are unencrypted.
+
+Settings → Sync → Exchange attachment copies adds missing files both ways for sessions on this Mac. Use it on each Mac after the records have synced. It requires confirmation each time. Same-name conflicts stop the exchange without overwriting documents. Files copied before a conflict remain. Removing a local file does not remove the shared copy and the next exchange can bring it back.
+
+## Backups and recovery
+
+Each new automatic or manual backup has a JSON file and a matching .files folder with checksums and session documents. Keep them together. Automatic backups run at approximately eight-hour intervals while active. Rotation retains the latest 30 snapshots. Large documents may increase disk usage and pause the interface while copying. Old JSON-only backups restore records only.
+
+If startup cannot read the database, timers, edits and sync are blocked. Use Settings → Data → Restore from Backup. Restoration preserves existing documents, adds missing files, and stops on a conflicting filename. Restored records can propagate to connected Macs. Settings → Data → Review files from deleted sessions reveals unreferenced folders in Finder for manual review.
+
+Tyme2 exports require a separate importer.

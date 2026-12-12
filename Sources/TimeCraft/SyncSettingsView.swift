@@ -4,8 +4,30 @@ import AppKit
 struct SyncSettingsView: View {
     @ObservedObject var sync = SyncEngine.shared
 
+    @State private var fileStatus = ""
     var body: some View {
         Form {
+            Section("Privacy on this Mac") {
+                Toggle("Sync diary text and ratings", isOn: Binding(get: { sync.shareDiary }, set: { enabled in
+                    if !enabled || confirm("Share existing diary entries?", "This may upload all diary text and ratings to the shared folder on the next sync.", button: "Share") {
+                        sync.setDiarySharing(enabled)
+                    }
+                }))
+                Text("Off keeps diary edits local. Work notes still sync. Old change logs retain previously shared text. Update all Macs to 0.8.1 first.").readingFont(-2)
+                if let folder = sync.folderURL {
+                    Button("Exchange attachment copies…") {
+                        guard confirm("Copy documents both ways?", "Files for matching sessions will be readable in the shared folder. This adds missing copies only. Deleted files may return.", button: "Copy") else { return }
+                        do {
+                            let store = Store.shared
+                            try store.snapshot()
+                            let sent = try SessionFiles.mergeCopies(store.data.entries, from: store.folderURL, to: folder)
+                            let received = try SessionFiles.mergeCopies(store.data.entries, from: folder, to: store.folderURL)
+                            fileStatus = "Sent \(sent), received \(received)."
+                        } catch { fileStatus = error.localizedDescription }
+                    }
+                    if !fileStatus.isEmpty { Text(fileStatus) }
+                }
+            }
             Section("Sync folder") {
                 if let folder = sync.folderURL {
                     LabeledContent("Folder", value: folder.path)

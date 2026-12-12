@@ -11,6 +11,8 @@ import Foundation
             let bytes = Data("{".utf8)
             try bytes.write(to: url)
             let store = Store.shared
+            FocusEngine.shared.startWork(taskID: nil)
+            precondition(!FocusEngine.shared.isActive)
             store.saveNow()
             store.backupNow()
             let after = try Data(contentsOf: url)
@@ -19,6 +21,12 @@ import Foundation
             return
         }
         let store = Store.shared
+        precondition(fm.fileExists(atPath: store.fileURL.path))
+        print("PASS initial database persisted")
+        if let path = ProcessInfo.processInfo.environment["TIMECHECK_READONLY"] {
+            let current = try Store.checkedData(Data(contentsOf: URL(fileURLWithPath: path)))
+            print("PASS read-only validation projects",current.projects.count,"tasks",current.tasks.count,"entries",current.entries.count,"running",current.entries.filter { $0.isRunning }.count)
+        }
         let midnight = Calendar.current.startOfDay(for: Date())
         var e = TimeEntry(taskID: UUID(), start: midnight.addingTimeInterval(-1800), end: midnight.addingTimeInterval(1800), note: "Review")
         e.diary = "ทดสอบ"
@@ -43,6 +51,35 @@ import Foundation
         precondition(copies.count == 1 && fm.contentsEqual(atPath: file.path, andPath: copies[0].path))
         precondition(store.data.entries.count == 1 && store.data.entries[0].note == "local edit" && store.data.entries[0].diary == e.diary)
         print("PASS duplicate import, Thai diary and attachment round trip")
+        let snap = try store.snapshot()
+        try fm.removeItem(at: copies[0])
+        try store.restore(from: snap)
+        precondition(fm.contentsEqual(atPath: file.path, andPath: copies[0].path))
+        print("PASS attachment restored from snapshot")
+        let other = root.appendingPathComponent("peer")
+        let sent = try SessionFiles.mergeCopies(d.entries, from: root, to: other)
+        let resent = try SessionFiles.mergeCopies(d.entries, from: root, to: other)
+        precondition(sent == 1 && resent == 0)
+        print("PASS document exchange idempotent")
+        let encrypted = try Vault.seal(d, root: root, password: "test-password-1")
+        let unpacked = try Vault.unpack(encrypted, password: "test-password-1", to: root.appendingPathComponent("unpacked"))
+        precondition(unpacked.entries.first?.diary == e.diary)
+        do { _ = try Vault.unpack(encrypted, password: "test-password-2", to: other); fatalError() } catch {}
+        var corrupt = encrypted
+        corrupt[25] ^= 1
+        do { _ = try Vault.unpack(corrupt, password: "test-password-1", to: other); fatalError() } catch {}
+        print("PASS vault round trip, rejected bad password and corrupted archive")
+        var remote = e
+        remote.diary = "remote secret"
+        remote.rating = 5
+        remote.note = "shared work"
+        let redacted = SyncEngine.entryJSON(remote, share: false)!
+        precondition(!String(decoding: redacted, as: UTF8.self).contains("secret"))
+        _ = SyncEngine.put(kind: "entry", json: redacted, into: &d, share: true)
+        precondition(d.entries[0].diary == e.diary && d.entries[0].note == remote.note)
+        _ = SyncEngine.put(kind: "entry", json: SyncEngine.entryJSON(remote, share: true)!, into: &d, share: false)
+        precondition(d.entries[0].diary == e.diary && d.entries[0].rating == nil)
+        print("PASS private diary preserved on send and receive")
         let exported = try SessionFiles.list(folder, e.id)[0]
         try Data("tampered".utf8).write(to: exported)
         do { _ = try Transfer.read(folder); fatalError() } catch is TransferError {}

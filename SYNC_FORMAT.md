@@ -48,3 +48,9 @@ App settings, the last-used task, and anything else outside the five record kind
 
 - Clocks: the newest change wins by each device's clock, so a device whose clock is far off can win or lose wrongly.
 - Files only grow. A later version may fold old lines into a snapshot.
+
+## TimeCraft 0.8.1
+
+A missing diary key means preserve the local diary and rating. When a receiver disables diary sharing it always preserves those fields during updates. If shared, an empty diary string clears the text and an omitted rating clears the rating. Whole-record deletion still deletes the entry. Prior clients do not implement the preserve rule. Upgrade all peers first.
+
+The user-triggered document exchange copies missing files under Attachments/<entry UUID>/ in the sync directory. No document data or filename is appended to JSONL. Content conflicts require manual resolution. Document deletion does not propagate.
