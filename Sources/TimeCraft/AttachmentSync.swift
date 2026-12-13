@@ -172,7 +172,7 @@ final class AttachmentSync: ObservableObject {
     // - A document removed on another Mac goes to this Mac's Trash. Older versions stay in the
     //   sync folder.
     // Each Mac remembers the version it last synced (attachment-sync-state.json next to data.json)
-    // and the removals made in TimeCraft not yet sent (attachment-removals.json).
+    // and the removals made in TimeCraft not yet sent there.
 
     static func opaqueName(_ entryID: UUID, _ fileName: String, key: SymmetricKey) -> String {
         tag(entryID.uuidString + "/" + fileName, key: key)
@@ -208,11 +208,33 @@ final class AttachmentSync: ObservableObject {
         return try PropertyListDecoder().decode(Sealed.self, from: plain)
     }
 
-    /// What this Mac last synced, per "<session UUID>/<file name>": the version tag.
+    /// What this Mac last synced with one sync folder and key: per "<session UUID>/<file name>",
+    /// the version tag; and removals made in TimeCraft not yet sent there. A different folder or
+    /// key starts a fresh state, so a removal never carries over to another sync folder.
     struct State: Codable {
         var remote: String
         var keyID: String
         var files: [String: String] = [:]
+        var pendingRemovals: [String] = []
+
+        init(remote: String, keyID: String) { self.remote = remote; self.keyID = keyID }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            remote = try c.decode(String.self, forKey: .remote)
+            keyID = try c.decode(String.self, forKey: .keyID)
+            files = try c.decodeIfPresent([String: String].self, forKey: .files) ?? [:]
+            pendingRemovals = try c.decodeIfPresent([String].self, forKey: .pendingRemovals) ?? []
+        }
+    }
+
+    static func keyID(_ key: SymmetricKey) -> String { tag("key-id", key: key) }
+
+    /// The state for this sync folder and key, or a fresh one.
+    static func loadState(local: URL, remote: URL, key: SymmetricKey) -> State {
+        let path = remote.standardizedFileURL.path, id = keyID(key)
+        return (try? JSONDecoder().decode(State.self, from: Data(contentsOf: stateURL(local))))
+            .flatMap { $0.remote == path && $0.keyID == id ? $0 : nil }
+            ?? State(remote: path, keyID: id)
     }
 
     /// Writes a new sync-folder file whole, never replacing one already there.
@@ -225,27 +247,26 @@ final class AttachmentSync: ObservableObject {
     }
 
     static func stateURL(_ local: URL) -> URL { local.appendingPathComponent("attachment-sync-state.json") }
-    static func removalsURL(_ local: URL) -> URL { local.appendingPathComponent("attachment-removals.json") }
-
-    static func pendingRemovals(_ local: URL) -> Set<String> {
-        Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: removalsURL(local)))) ?? [])
+    static func pendingRemovals(local: URL, remote: URL, key: SymmetricKey) -> Set<String> {
+        Set(loadState(local: local, remote: remote, key: key).pendingRemovals)
     }
 
-    private static func savePendingRemovals(_ keys: Set<String>, _ local: URL) throws {
-        try JSONEncoder().encode(keys.sorted()).write(to: removalsURL(local), options: .atomic)
-    }
-
-    /// Records that the person removed a document in TimeCraft, so the next sync removes it on the other Macs.
-    static func recordRemoval(local: URL, entryID: UUID, name: String) throws {
-        var keys = pendingRemovals(local)
-        keys.insert(entryID.uuidString + "/" + name)
-        try savePendingRemovals(keys, local)
+    /// Records that the person removed a document in TimeCraft, so the next sync with this
+    /// sync folder and key removes it on the other Macs.
+    static func recordRemoval(local: URL, remote: URL, key: SymmetricKey, entryID: UUID, name: String) throws {
+        var state = loadState(local: local, remote: remote, key: key)
+        let k = entryID.uuidString + "/" + name
+        guard state.files[k] != nil, !state.pendingRemovals.contains(k) else { return }   // never synced here: nothing to remove elsewhere
+        state.pendingRemovals.append(k)
+        try JSONEncoder().encode(state).write(to: stateURL(local), options: .atomic)
     }
 
     /// Called by the session files window after Move to Trash.
     func noteRemoval(entryID: UUID, name: String, local: URL) {
+        refreshForCurrentFolder()
+        guard let k = key, let remote = SyncEngine.shared.folderURL else { return }   // not syncing attachments
         queue.async {
-            do { try Self.recordRemoval(local: local, entryID: entryID, name: name) }
+            do { try Self.recordRemoval(local: local, remote: remote, key: k, entryID: entryID, name: name) }
             catch { DispatchQueue.main.async { self.status = "Could not record the removal of \(name): \(error.localizedDescription)" } }
         }
     }
@@ -259,13 +280,14 @@ final class AttachmentSync: ObservableObject {
     }
 
     struct Result {
-        var sent = 0, received = 0, removed = 0, restored = 0, conflicts = 0
+        var sent = 0, received = 0, removed = 0, restored = 0, conflicts = 0, waiting = 0
         var problems: [String] = []
         var summary: String {
             var parts = ["sent \(sent)", "received \(received)"]
             if removed > 0 { parts.append("removed \(removed)") }
             if restored > 0 { parts.append("restored \(restored) missing") }
             if conflicts > 0 { parts.append("\(conflicts) kept as conflict copies") }
+            if waiting > 0 { parts.append("\(waiting) waiting for the sync folder") }
             return parts.joined(separator: ", ")
         }
     }
@@ -283,11 +305,8 @@ final class AttachmentSync: ObservableObject {
     static func exchange(entries: [UUID], local: URL, remote: URL, key: SymmetricKey, now: Date = Date()) -> Result {
         let fm = FileManager.default
         var result = Result()
-        let keyID = tag("key-id", key: key)
-        var state = (try? JSONDecoder().decode(State.self, from: Data(contentsOf: stateURL(local))))
-            .flatMap { $0.remote == remote.standardizedFileURL.path && $0.keyID == keyID ? $0 : nil }
-            ?? State(remote: remote.standardizedFileURL.path, keyID: keyID)
-        let pending = pendingRemovals(local)
+        var state = loadState(local: local, remote: remote, key: key)
+        let pending = Set(state.pendingRemovals)
         var handled = Set<String>()           // pending removals that are done
         var stamp = Int64(now.timeIntervalSince1970 * 1000)
 
@@ -385,6 +404,23 @@ final class AttachmentSync: ObservableObject {
                     versions.append(Version(url: target, millis: stamp, tag: t, parent: parent))
                     checked[t] = sealed
                 }
+                /// Saves another Mac's version as a conflict copy here and sends it at once,
+                /// so every Mac gets it in its next sync.
+                func keepConflictCopy(_ bytes: Data, tag t: String) throws {
+                    let copy = conflictName(name, tag: t)
+                    try writeLocal(bytes, as: copy, replace: false)
+                    let copyKey = prefix + copy, copyTag = opaqueName(id, copy, key: key)
+                    let ver = versionTag(id, copy, content: bytes, key: key)
+                    if !(groups[copyTag] ?? []).contains(where: { $0.tag == ver }) {
+                        try fm.createDirectory(at: remoteDir, withIntermediateDirectories: true)
+                        stamp += 1
+                        let target = remoteDir.appendingPathComponent("\(copyTag)-\(stamp)-\(ver)-none.tcf")
+                        try writeNew(seal(Sealed(name: copy, bytes: bytes), entryID: id, key: key), to: target)
+                        groups[copyTag, default: []].append(Version(url: target, millis: stamp, tag: ver, parent: "none"))
+                    }
+                    state.files[copyKey] = ver
+                    result.conflicts += 1
+                }
                 func writeLocal(_ bytes: Data, as fileName: String, replace: Bool) throws {
                     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
                     let target = dir.appendingPathComponent(fileName)
@@ -398,16 +434,22 @@ final class AttachmentSync: ObservableObject {
                     if hs.count > 1 {
                         let main = hs.first { !$0.isRemoval } ?? hs[0]
                         for h in hs where h.tag != main.tag {
-                            if !h.isRemoval, let s = verify(h.tag) {
-                                try writeLocal(s.bytes, as: conflictName(name, tag: h.tag), replace: false)
-                                result.conflicts += 1
-                            }
+                            if !h.isRemoval, let s = verify(h.tag) { try keepConflictCopy(s.bytes, tag: h.tag) }
                             try upload(verify(main.tag)!, tag: main.tag, parent: h.tag)
                         }
                         hs = [main]
                     }
                     let R = hs.first
                     let L = localVer[name], M = state.files[k]
+                    /// True when `v` was made after (replaces, directly or not) the version tagged `base`.
+                    func descends(_ v: Version, from base: String) -> Bool {
+                        var seen = Set<String>(), queue = [v.tag]
+                        while let t = queue.popLast() {
+                            guard seen.insert(t).inserted else { continue }
+                            for p in versions where p.tag == t { if p.parent == base { return true }; queue.append(p.parent) }
+                        }
+                        return false
+                    }
 
                     if let L {
                         if pending.contains(k) { handled.insert(k) }   // put back: no longer a removal
@@ -417,7 +459,14 @@ final class AttachmentSync: ObservableObject {
                         }
                         if R.tag == L { state.files[k] = L; continue }
                         if L == M {
-                            // Unchanged here, changed or removed on another Mac.
+                            // Unchanged here, changed or removed on another Mac. Only a version made after
+                            // the one this Mac has may replace it: if the sync folder shows only older
+                            // versions (not fully downloaded, or the newest is damaged), wait.
+                            guard descends(R, from: L) else {
+                                result.waiting += 1
+                                result.problems.append("\(name): the sync folder does not show this Mac's latest version yet, so it was kept. Sync will try again.")
+                                continue
+                            }
                             if R.isRemoval {
                                 try removeFile(dir.appendingPathComponent(name))
                                 state.files[k] = nil; result.removed += 1
@@ -431,10 +480,7 @@ final class AttachmentSync: ObservableObject {
                             state.files[k] = L; result.sent += 1
                         } else {
                             // Changed here and elsewhere (or never synced here): keep both.
-                            if !R.isRemoval {
-                                try writeLocal(verify(R.tag)!.bytes, as: conflictName(name, tag: R.tag), replace: false)
-                                result.conflicts += 1
-                            }
+                            if !R.isRemoval { try keepConflictCopy(verify(R.tag)!.bytes, tag: R.tag) }
                             try upload(Sealed(name: name, bytes: localData[name]!), tag: L, parent: R.tag)
                             state.files[k] = L; result.sent += 1
                         }
@@ -464,13 +510,11 @@ final class AttachmentSync: ObservableObject {
             }
         }
 
+        // Keep removals recorded during this pass (re-read), minus the ones handled.
+        let recorded = loadState(local: local, remote: remote, key: key).pendingRemovals
+        state.pendingRemovals = recorded.filter { !handled.contains($0) }
         do { try JSONEncoder().encode(state).write(to: stateURL(local), options: .atomic) }
         catch { result.problems.append("Sync state could not be saved (\(error.localizedDescription)).") }
-        if !handled.isEmpty {
-            // Re-read so a removal recorded during this pass is kept.
-            do { try savePendingRemovals(pendingRemovals(local).subtracting(handled), local) }
-            catch { result.problems.append("Removal list could not be saved (\(error.localizedDescription)).") }
-        }
         return result
     }
 

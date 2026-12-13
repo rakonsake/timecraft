@@ -166,14 +166,15 @@ import SwiftUI
         let copyName = AttachmentSync.conflictName("example.md", tag: AttachmentSync.versionTag(e.id, "example.md", content: Data("A".utf8), key: attKey))
         let peerCopy = SessionFiles.directory(peerRoot, e.id).appendingPathComponent(copyName)
         precondition((try? Data(contentsOf: peerCopy)) == Data("A".utf8) && (try? Data(contentsOf: theirs)) == Data("B".utf8))
-        _ = sync(root); _ = sync(peerRoot); _ = sync(root)
+        _ = sync(root)   // one pass: the conflict copy was sent with the merge
         let rootCopy = SessionFiles.directory(root, e.id).appendingPathComponent(copyName)
         precondition((try? Data(contentsOf: mine)) == Data("B".utf8) && (try? Data(contentsOf: rootCopy)) == Data("A".utf8))
         print("PASS conflicting edits keep both copies")
         // A document moved to the Trash in TimeCraft is removed on the other Macs and does not come back.
         try fm.removeItem(at: theirs)
-        try AttachmentSync.recordRemoval(local: peerRoot, entryID: e.id, name: "example.md")
-        precondition(sync(peerRoot).removed == 1 && AttachmentSync.pendingRemovals(peerRoot).isEmpty)
+        try AttachmentSync.recordRemoval(local: peerRoot, remote: remoteRoot, key: attKey, entryID: e.id, name: "example.md")
+        precondition(AttachmentSync.pendingRemovals(local: peerRoot, remote: remoteRoot, key: attKey).count == 1)
+        precondition(sync(peerRoot).removed == 1 && AttachmentSync.pendingRemovals(local: peerRoot, remote: remoteRoot, key: attKey).isEmpty)
         precondition(sync(root).removed == 1 && !fm.fileExists(atPath: mine.path))
         let r11 = sync(peerRoot)
         precondition(r11.received == 0 && r11.restored == 0 && !fm.fileExists(atPath: theirs.path))
@@ -243,7 +244,7 @@ import SwiftUI
                 precondition(run(b, ra, 4).removed == 0 && fm.fileExists(atPath: bf.path))
             default:   // damagedMarker
                 try fm.removeItem(at: af)
-                try AttachmentSync.recordRemoval(local: a, entryID: aid, name: "demo.md")
+                try AttachmentSync.recordRemoval(local: a, remote: ra, key: attKey, entryID: aid, name: "demo.md")
                 precondition(run(a, ra, 3).removed == 1)
                 let marker = try fm.contentsOfDirectory(at: ca, includingPropertiesForKeys: nil).first {
                     $0.deletingPathExtension().lastPathComponent.split(separator: "-")[2].hasPrefix("x")
@@ -254,6 +255,60 @@ import SwiftUI
             }
         }
         print("PASS unreadable, missing, damaged removal and offline edits never lose a document")
+        // 0.9.8: the sync folder showing only older versions never rolls a document back.
+        do {
+            let aid = UUID()
+            let a = root.appendingPathComponent("rollA"), b = root.appendingPathComponent("rollB"), r = root.appendingPathComponent("rollRemote")
+            let af = SessionFiles.directory(a, aid).appendingPathComponent("demo.md"), bf = SessionFiles.directory(b, aid).appendingPathComponent("demo.md")
+            try fm.createDirectory(at: af.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("v1".utf8).write(to: af)
+            func run(_ loc: URL, _ t: Double) -> AttachmentSync.Result {
+                AttachmentSync.exchange(entries: [aid], local: loc, remote: r, key: attKey, now: Date(timeIntervalSince1970: t))
+            }
+            precondition(run(a, 1).sent == 1 && run(b, 2).received == 1)
+            try Data("v2".utf8).write(to: af)
+            precondition(run(a, 3).sent == 1 && run(b, 4).received == 1)
+            let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
+            let v2 = AttachmentSync.versionTag(aid, "demo.md", content: Data("v2".utf8), key: attKey)
+            let v2file = try fm.contentsOfDirectory(at: dirR, includingPropertiesForKeys: nil).first { $0.lastPathComponent.contains("-\(v2)-") }!
+            // Not downloaded yet: only v1 is visible.
+            let hidden = root.appendingPathComponent("rollHidden.tcf")
+            try fm.moveItem(at: v2file, to: hidden)
+            let w1 = run(b, 5)
+            precondition(w1.waiting == 1 && w1.received == 0 && (try? Data(contentsOf: bf)) == Data("v2".utf8))
+            // Newest version damaged: still kept.
+            try Data("garbage".utf8).write(to: v2file)
+            let w2 = run(b, 6)
+            precondition(w2.waiting == 1 && !w2.problems.isEmpty && (try? Data(contentsOf: bf)) == Data("v2".utf8))
+            // Once the real file is back, nothing to do.
+            try fm.removeItem(at: v2file)
+            try fm.moveItem(at: hidden, to: v2file)
+            let w3 = run(b, 7)
+            precondition(w3.waiting == 0 && w3.received == 0 && (try? Data(contentsOf: bf)) == Data("v2".utf8))
+        }
+        print("PASS a sync folder showing older or damaged versions does not roll back a document")
+        // 0.9.8: a removal waiting to be sent belongs to its sync folder and key.
+        do {
+            let aid = UUID()
+            let a = root.appendingPathComponent("moveA"), r1 = root.appendingPathComponent("moveRemote1"), r2 = root.appendingPathComponent("moveRemote2")
+            let af = SessionFiles.directory(a, aid).appendingPathComponent("demo.md")
+            try fm.createDirectory(at: af.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("keep".utf8).write(to: af)
+            precondition(AttachmentSync.exchange(entries: [aid], local: a, remote: r1, key: attKey).sent == 1)
+            try fm.copyItem(at: r1, to: r2)                      // another folder with the same document
+            try fm.removeItem(at: af)
+            try AttachmentSync.recordRemoval(local: a, remote: r1, key: attKey, entryID: aid, name: "demo.md")
+            let other = AttachmentSync.exchange(entries: [aid], local: a, remote: r2, key: attKey)
+            precondition(other.removed == 0 && fm.fileExists(atPath: af.path))
+            let markers = try fm.contentsOfDirectory(atPath: r2.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString).path)
+                .filter { $0.split(separator: "-").count == 4 && $0.split(separator: "-")[2].hasPrefix("x") }
+            precondition(markers.isEmpty)
+            // A removal recorded under another key is not used either.
+            try fm.removeItem(at: af)
+            try AttachmentSync.recordRemoval(local: a, remote: r2, key: SymmetricKey(size: .bits256), entryID: aid, name: "demo.md")
+            precondition(AttachmentSync.exchange(entries: [aid], local: a, remote: r2, key: attKey).removed == 0)
+        }
+        print("PASS a pending removal does not carry over to another sync folder or key")
         // Two sessions in the same minute are both imported; importing again skips both.
         let t0 = Date(timeIntervalSince1970: 1_765_000_020)
         let quick = [ImportRow(project: "Quick", task: "Calls", start: t0, end: t0.addingTimeInterval(10), note: "First"),

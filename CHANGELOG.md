@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.8 (2026-12-13)
+Fixes from the independent review of 0.9.7. ChatGPT's sync probes were reproduced on the Mac first.
+
+- No rollback: a version from the sync folder replaces this Mac's copy only if it was made after this Mac's version (it names it as an ancestor). If the sync folder shows only older versions (not yet downloaded, or the newest is damaged), the document is kept and the sync reports "waiting for the sync folder".
+- Removals waiting to be sent are stored with the sync state for one sync folder and key, so they never apply to another folder. A removal is only recorded for a document that was synced with the current folder.
+- Conflict copies are sent in the same pass that creates them, so the other Macs get them on their next sync.
+- 2 new regression checks; the conflict check now expects the copy after one pass.
+
 ## 0.9.7 (2026-12-13)
 Fixes from the independent review of 0.9.6. All four sync scenarios from the review were reproduced first and are now regression checks.
 
