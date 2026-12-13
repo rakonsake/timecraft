@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.6 (2026-12-13)
+Fixes from the independent review of 0.9.5.
+
+- Import: duplicate detection compared start and end to the minute and also merged rows of the same file, so two short sessions in one minute imported as one. Now only sessions already in TimeCraft are skipped, matched to the second and one for one; the preview lists the skipped rows, and "Skip sessions already in TimeCraft" can be turned off.
+- Encrypted attachment sync now syncs edits and removals. Each document is a series of encrypted versions; the newest wins. Each Mac remembers the version it last synced, so a local edit or removal is told apart from one made on another Mac. Edited on both Macs: both copies are kept ("name (other Mac).ext"). Removed: the other Macs move it to the Trash, and it no longer comes back. More than 10 documents vanishing at once (most of those synced) is held, not spread. Earlier versions stay in the sync folder.
+- Attachment key: reloaded when the sync folder changes, checked against the folder's key file before every sync, and a Keychain save that fails is now reported instead of shown as saved.
+- Review/PDF: focus figures (intervals, ratings) follow the report's client, project, task, tag and search filter.
+- Sync folder files are written whole to a hidden temporary name and then moved into place, never over an existing file. (The first 0.9.6 draft asked Foundation for both at once, which it refuses with a crash; the new tests caught it before release.)
+- Tests: 6 new regression checks for these cases.
+
 ## 0.9.5 (2026-12-13)
 One batch covering the planned 0.8.3 to 0.9.5 releases.
 

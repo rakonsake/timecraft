@@ -153,10 +153,14 @@ struct FocusStats {
 
     var completionRate: Double { started == 0 ? 0 : Double(completed) / Double(started) }
 
-    init(store: Store, interval: DateInterval?) {
+    /// `onlyEntries` limits the figures to focus intervals that recorded one of these sessions,
+    /// so a report filtered to a client, project, task, tag or search counts only its own focus.
+    /// The target streak always covers all work, as the daily target does.
+    init(store: Store, interval: DateInterval?, onlyEntries: Set<UUID>? = nil) {
         let cal = Calendar.current
         let work = store.data.focusIntervals.filter { f in
             f.phase == .work && (interval.map { $0.contains(f.start) } ?? true)
+                && (onlyEntries.map { !$0.isDisjoint(with: f.entryIDs) } ?? true)
         }
         started = work.count
         completed = work.filter(\.completed).count
@@ -181,7 +185,9 @@ struct FocusStats {
         }
         streak = s
         let focusEntryIDs = Set(store.data.focusIntervals.flatMap(\.entryIDs))
-        let rated = store.data.entries.filter { e in e.rating != nil && (interval.map { $0.contains(e.start) } ?? true) }
+        let rated = store.data.entries.filter { e in
+            e.rating != nil && (interval.map { $0.contains(e.start) } ?? true) && (onlyEntries?.contains(e.id) ?? true)
+        }
         func avg(_ xs: [TimeEntry]) -> Double? { xs.isEmpty ? nil : Double(xs.reduce(0) { $0 + ($1.rating ?? 0) }) / Double(xs.count) }
         ratedWithFocus = avg(rated.filter { focusEntryIDs.contains($0.id) })
         ratedWithout = avg(rated.filter { !focusEntryIDs.contains($0.id) })
@@ -191,9 +197,10 @@ struct FocusStats {
 struct FocusInsights: View {
     @EnvironmentObject var store: Store
     let interval: DateInterval?
+    var onlyEntries: Set<UUID>? = nil
 
     var body: some View {
-        let s = FocusStats(store: store, interval: interval)
+        let s = FocusStats(store: store, interval: interval, onlyEntries: onlyEntries)
         VStack(alignment: .leading, spacing: 12) {
             Text("Focus insights").readingFont(1, bold: true)
             if s.started == 0 {

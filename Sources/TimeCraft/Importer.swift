@@ -24,6 +24,8 @@ struct ImportPlan {
     var tasks: [TaskItem] = []
     var entries: [TimeEntry] = []
     var duplicates = 0
+    /// Rows skipped because the same session is already in TimeCraft, shown for review.
+    var duplicateRows: [ImportRow] = []
 
     var summary: String {
         var parts = ["\(entries.count) sessions"]
@@ -37,8 +39,8 @@ struct ImportPlan {
 
 enum ImportEngine {
     /// Matches clients, projects and tasks by name (ignoring case), creates the missing ones,
-    /// and skips sessions that already exist (same task, start and end within a minute).
-    static func plan(_ rows: [ImportRow], into data: AppData) -> ImportPlan {
+    /// and skips sessions that already exist (same task, start and end to the second).
+    static func plan(_ rows: [ImportRow], into data: AppData, skipExisting: Bool = true) -> ImportPlan {
         var plan = ImportPlan()
         func key(_ s: String) -> String { s.trimmingCharacters(in: .whitespaces).lowercased() }
         var clients = Dictionary(data.clients.map { (key($0.name), $0.id) }, uniquingKeysWith: { a, _ in a })
@@ -49,11 +51,13 @@ enum ImportEngine {
         }
         var tasks = [String: UUID]()      // "projectID|task"
         for t in data.tasks { tasks[t.projectID.uuidString + "|" + key(t.name)] = tasks[t.projectID.uuidString + "|" + key(t.name)] ?? t.id }
-        var existing = Set<String>()
+        // Sessions already in TimeCraft, counted, so each one can absorb one matching row.
+        // Rows in the file are never merged with each other: two sessions in the same minute both import.
+        var existing = [String: Int]()
         func sig(_ task: UUID, _ s: Date, _ e: Date) -> String {
-            "\(task.uuidString)|\(Int(s.timeIntervalSince1970 / 60))|\(Int(e.timeIntervalSince1970 / 60))"
+            "\(task.uuidString)|\(Int(s.timeIntervalSince1970.rounded()))|\(Int(e.timeIntervalSince1970.rounded()))"
         }
-        for e in data.entries { if let end = e.end { existing.insert(sig(e.taskID, e.start, end)) } }
+        for e in data.entries { if let end = e.end { existing[sig(e.taskID, e.start, end), default: 0] += 1 } }
         var colorIndex = data.projects.count
 
         for r in rows {
@@ -92,7 +96,12 @@ enum ImportEngine {
                 taskID = t.id
             }
             let s = sig(taskID, r.start, r.end)
-            guard existing.insert(s).inserted else { plan.duplicates += 1; continue }
+            if skipExisting, let n = existing[s], n > 0 {
+                existing[s] = n - 1
+                plan.duplicates += 1
+                plan.duplicateRows.append(r)
+                continue
+            }
             var e = TimeEntry(taskID: taskID, start: r.start, end: r.end, note: r.note)
             e.billed = r.billed || r.paid
             e.paid = r.paid
@@ -326,6 +335,7 @@ struct ImportView: View {
     @State private var order: DateOrder = .dmy
     @State private var message = ""
     @State private var tyme2Running = false
+    @State private var skipExisting = true
 
     private var parsed: ([ImportRow], [String]) {
         CSVMapper.rows(table, mapping: mapping, order: order, hasHeader: hasHeader)
@@ -396,12 +406,24 @@ struct ImportView: View {
 
     private var previewSection: some View {
         let (rows, problems) = parsed
-        let plan = ImportEngine.plan(rows, into: store.data)
+        let plan = ImportEngine.plan(rows, into: store.data, skipExisting: skipExisting)
         return VStack(alignment: .leading, spacing: 4) {
             Text("Preview: \(plan.summary)").readingFont(0, bold: true)
             ForEach(rows.prefix(5), id: \.self) { r in
                 Text("\(r.start.formatted(date: .abbreviated, time: .shortened)) – \(r.end.formatted(date: .omitted, time: .shortened))  ·  \([r.client, r.project, r.task].filter { !$0.isEmpty }.joined(separator: " › "))  ·  \(r.note)")
                     .readingFont(-1).lineLimit(1)
+            }
+            if !plan.duplicateRows.isEmpty {
+                Text("Already in TimeCraft (same task, start and end to the second), skipped:")
+                    .readingFont(-1).foregroundStyle(.secondary)
+                ForEach(Array(plan.duplicateRows.prefix(5).enumerated()), id: \.offset) { _, r in
+                    Text("\(r.start.formatted(date: .abbreviated, time: .standard)) – \(r.end.formatted(date: .omitted, time: .standard))  ·  \([r.project, r.task].filter { !$0.isEmpty }.joined(separator: " › "))  ·  \(r.note)")
+                        .readingFont(-1).lineLimit(1).foregroundStyle(.secondary)
+                }
+                if plan.duplicateRows.count > 5 { Text("and \(plan.duplicateRows.count - 5) more").readingFont(-1).foregroundStyle(.secondary) }
+            }
+            if plan.duplicates > 0 || !skipExisting {
+                Toggle("Skip sessions already in TimeCraft", isOn: $skipExisting).readingFont(-1)
             }
             if !problems.isEmpty {
                 Text("\(problems.count) lines could not be read: " + problems.prefix(3).joined(separator: "; "))
@@ -434,7 +456,7 @@ struct ImportView: View {
     }
 
     private func runImport(_ rows: [ImportRow]) {
-        let plan = ImportEngine.plan(rows, into: store.data)
+        let plan = ImportEngine.plan(rows, into: store.data, skipExisting: skipExisting)
         guard !plan.entries.isEmpty else { message = "Nothing new to import: every session is already in TimeCraft."; return }
         guard confirm("Import \(plan.entries.count) sessions?", plan.summary + ". A backup is saved first, so you can restore it from Settings › Data.", button: "Import") else { return }
         do {
@@ -452,7 +474,7 @@ struct ImportView: View {
             tyme2Running = false
             switch result {
             case .success(let rows):
-                let plan = ImportEngine.plan(rows, into: store.data)
+                let plan = ImportEngine.plan(rows, into: store.data, skipExisting: skipExisting)
                 fileName = "Tyme 2: \(rows.count) sessions found"
                 runImport(rows)
                 if plan.entries.isEmpty { message = "Tyme 2 has \(rows.count) sessions; all are already in TimeCraft." }

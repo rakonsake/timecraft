@@ -108,6 +108,16 @@ struct ReviewDocument: View {
         return store.reportDays(store.filteredEntries(f, includeOverlaps: true), within: i)
     }
 
+    /// With a narrowing filter, focus figures count only intervals that recorded matching sessions.
+    private var focusScope: Set<UUID>? {
+        guard baseFilter.isNarrowed else { return nil }
+        var f = baseFilter
+        f.range.preset = .custom
+        f.range.customStart = interval.start
+        f.range.customEnd = interval.end.addingTimeInterval(-1)
+        return Set(store.filteredEntries(f, includeOverlaps: true).map(\.id))
+    }
+
     var body: some View {
         let now = entries(in: interval)
         let before = previous.map { entries(in: $0) } ?? []
@@ -117,7 +127,7 @@ struct ReviewDocument: View {
         let revenue = now.reduce(0) { $0 + store.amount($1) }
         let prevRevenue = before.reduce(0) { $0 + store.amount($1) }
         let days = Set(now.map { Calendar.current.startOfDay(for: $0.start) }).count
-        let stats = FocusStats(store: store, interval: interval)
+        let stats = FocusStats(store: store, interval: interval, onlyEntries: focusScope)
 
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
