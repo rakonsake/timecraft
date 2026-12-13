@@ -1,4 +1,6 @@
 import Foundation
+import CryptoKit
+import SwiftUI
 
 @main struct Regression {
     static func main() throws {
@@ -93,6 +95,59 @@ import Foundation
         AppActivity.hold("test", false, reason: "test")
         precondition(!AppActivity.held.contains("test"))
         print("PASS App Nap guard holds and releases")
+        // 0.9 features
+        precondition(Tags.parse("Meeting, #research,  meeting ,") == ["Meeting", "research"])
+        let q = SmartQuery("review #Client-A project:web >1h is:billed -draft \"two words\" rating>=4")
+        precondition(q.words == ["review", "two words"] && q.tags == ["Client-A"] && q.project == ["web"])
+        precondition(q.minSeconds == 3600 && q.flags == ["billed"] && q.excluded == ["draft"] && q.minRating == 4)
+        precondition(SmartQuery("<30m").maxSeconds == 1800 && SmartQuery("").isEmpty)
+        print("PASS tags and smart search parsing")
+        let csvText = "\u{FEFF}Date,Start,End,Project,Task,Note,Tags\r\n13/12/2569,09:00,10:30,Web,Design,\"Logo, v2\",\"ux; client\"\r\n12/12/2026,23:30,00:15,Web,Design,late,\r\n"
+        let table = CSV.parse(csvText)
+        precondition(table.count == 3 && table[1][5] == "Logo, v2")
+        let mapping = table[0].map(ImportField.guess)
+        precondition(mapping == [.date, .start, .end, .project, .task, .note, .tags])
+        let (rows, problems) = CSVMapper.rows(table, mapping: mapping, order: .dmy, hasHeader: true)
+        precondition(problems.isEmpty && rows.count == 2)
+        let g = Calendar(identifier: .gregorian)
+        precondition(g.component(.year, from: rows[0].start) == 2026 && rows[0].end.timeIntervalSince(rows[0].start) == 5400)
+        precondition(rows[1].end.timeIntervalSince(rows[1].start) == 2700)   // past midnight
+        precondition(rows[0].tags == ["ux", "client"])
+        let plan1 = ImportEngine.plan(rows, into: store.data)
+        precondition(plan1.entries.count == 2 && plan1.projects.count == 1 && plan1.tasks.count == 1)
+        try ImportEngine.apply(plan1, to: store)
+        let plan2 = ImportEngine.plan(rows, into: store.data)
+        precondition(plan2.entries.isEmpty && plan2.duplicates == 2 && plan2.projects.isEmpty)
+        print("PASS CSV import with Buddhist years, midnight, tags and duplicate skipping")
+        var f = EntryFilter(); f.range.preset = .all; f.query = "#ux"
+        precondition(store.filteredEntries(f).count == 1)
+        f.query = "project:web >1h"
+        precondition(store.filteredEntries(f).count == 1)
+        f.query = ""; f.tag = "client"
+        precondition(store.filteredEntries(f).count == 1)
+        print("PASS filters by tag and smart search")
+        let attKey = SymmetricKey(size: .bits256)
+        let remoteRoot = root.appendingPathComponent("cloud")
+        let peerRoot = root.appendingPathComponent("peer2")
+        let (attSent, _, p1) = AttachmentSync.exchange(entries: [e.id], local: root, remote: remoteRoot, key: attKey)
+        precondition(attSent >= 1 && p1.isEmpty)
+        let cloudFiles = try fm.subpathsOfDirectory(atPath: remoteRoot.path)
+        precondition(!cloudFiles.contains { $0.contains("example") })   // names are not readable
+        let (_, received, p2) = AttachmentSync.exchange(entries: [e.id], local: peerRoot, remote: remoteRoot, key: attKey)
+        precondition(received >= 1 && p2.isEmpty)
+        precondition(fm.contentsEqual(atPath: SessionFiles.directory(peerRoot, e.id).appendingPathComponent("example.md").path, andPath: file.path))
+        let (_, again, _) = AttachmentSync.exchange(entries: [e.id], local: peerRoot, remote: remoteRoot, key: attKey)
+        precondition(again == 0)
+        let (_, wrongKey, p3) = AttachmentSync.exchange(entries: [e.id], local: root.appendingPathComponent("peer3"), remote: remoteRoot, key: SymmetricKey(size: .bits256))
+        precondition(wrongKey == 0 && !p3.isEmpty)
+        print("PASS encrypted attachment sync: hidden names, round trip, idempotent, wrong key rejected")
+        let stats = FocusStats(store: store, interval: nil)
+        precondition(stats.started >= 0 && stats.completionRate >= 0)
+        let pdf = MainActor.assumeIsolated {
+            PDFMaker.make(ReviewDocument(title: "Test", interval: DateInterval(start: Date().addingTimeInterval(-86400 * 400), end: Date()), previous: nil, includeDiary: true, forPrint: true).environmentObject(store))
+        }
+        precondition((pdf?.count ?? 0) > 1000 && pdf!.prefix(4) == Data("%PDF".utf8))
+        print("PASS review PDF renders")
         let exported = try SessionFiles.list(folder, e.id)[0]
         try Data("tampered".utf8).write(to: exported)
         do { _ = try Transfer.read(folder); fatalError() } catch is TransferError {}

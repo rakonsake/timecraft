@@ -160,10 +160,10 @@ struct DiaryView: View {
     @State private var filter: EntryFilter = {
         var f = EntryFilter()
         f.range.preset = .last30
+        f.searchDiary = true
         return f
     }()
     @State private var grouping: DiaryGrouping = .day
-    @State private var search = ""
     @State private var onlyWritten = false
     @State private var minRating = 0
     @State private var editing: EditTarget?
@@ -181,12 +181,7 @@ struct DiaryView: View {
             guard !e.isRunning else { return false }
             if onlyWritten && e.note.isEmpty && e.diary.isEmpty { return false }
             if minRating > 0 && (e.rating ?? 0) < minRating { return false }
-            guard !search.isEmpty else { return true }
-            return e.note.localizedCaseInsensitiveContains(search)
-                || e.diary.localizedCaseInsensitiveContains(search)
-                || (store.task(e.taskID)?.name.localizedCaseInsensitiveContains(search) ?? false)
-                || store.projectName(forTask: e.taskID).localizedCaseInsensitiveContains(search)
-                || store.clientName(forTask: e.taskID).localizedCaseInsensitiveContains(search)
+            return true
         }
     }
 
@@ -308,7 +303,6 @@ struct DiaryView: View {
             .padding(8)
         }
         .navigationTitle("Diary")
-        .searchable(text: $search, placement: .toolbar, prompt: "Search diary")
         .sheet(item: $editing) { target in
             EditorSheet(target: target).environmentObject(store)
         }

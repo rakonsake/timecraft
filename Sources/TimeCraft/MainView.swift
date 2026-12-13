@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
-    case projects, focus, entries, diary, reports, archive
+    case projects, focus, entries, diary, reports, review, archive
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .diary: return "Diary"
         case .entries: return "Time Entries"
         case .reports: return "Reports"
+        case .review: return "Review"
         case .archive: return "Archive"
         }
     }
@@ -20,6 +21,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .diary: return "book"
         case .entries: return "list.bullet.rectangle"
         case .reports: return "chart.bar"
+        case .review: return "calendar.badge.checkmark"
         case .archive: return "archivebox"
         }
     }
@@ -40,6 +42,16 @@ struct MainView: View {
                 if !enabled && selection == .focus { selection = .projects }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 280)
+            .background {
+                // Command-1 … Command-7 switch sections.
+                let items = SidebarItem.allCases.filter { $0 != .focus || store.data.settings.focus.enabled }
+                ForEach(Array(items.enumerated()), id: \.element) { i, item in
+                    Button(item.title) { selection = item }
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                        .opacity(0).frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
+            }
             .safeAreaInset(edge: .bottom) { TodaySummary().padding(10) }
         } detail: {
             VStack(spacing: 0) {
@@ -60,6 +72,7 @@ struct MainView: View {
                     case .entries: EntriesView()
                     case .diary: DiaryView()
                     case .reports: ReportsView()
+                    case .review: ReviewView()
                     case .archive: ArchiveView()
                     }
                 }
@@ -114,6 +127,7 @@ struct RunningTimersBar: View {
                         }
                         .buttonStyle(.borderless)
                         .help("Stop timer")
+                        .accessibilityLabel("Stop timer for \(store.task(e.taskID)?.name ?? "task")")
                     }
                 }
             }

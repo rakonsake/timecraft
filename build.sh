@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds TimeCraft.app into ./build. Needs Xcode or the Command Line Tools (xcode-select --install).
+# Builds TimeCraft.app into ./build/app.noindex (the .noindex folder keeps Spotlight and
+# Launchpad from listing build copies next to the installed app). Needs Xcode or the Command Line Tools (xcode-select --install).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -19,7 +20,7 @@ fi
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/TimeCraft"
 
-APP="build/TimeCraft.app"
+APP="build/app.noindex/TimeCraft.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/TimeCraft"

@@ -64,6 +64,10 @@ struct TaskItem: Identifiable, Codable, Hashable {
     var createdAt: Date = Date()
     /// How many focus intervals you expect this task to take (optional).
     var estimatedIntervals: Int?
+    /// Free labels such as "meeting" or "research". Entries inherit their task's tags.
+    var tags: [String] = []
+    /// Focus preset this task starts with (nil = the preset chosen when starting).
+    var focusPresetID: UUID?
 
     init(id: UUID = UUID(), projectID: UUID, name: String, billable: Bool = true) {
         self.id = id
@@ -87,6 +91,8 @@ struct TaskItem: Identifiable, Codable, Hashable {
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         estimatedIntervals = try c.decodeIfPresent(Int.self, forKey: .estimatedIntervals)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        focusPresetID = try c.decodeIfPresent(UUID.self, forKey: .focusPresetID)
     }
 }
 
@@ -103,9 +109,11 @@ struct TimeEntry: Identifiable, Codable, Hashable {
     var diary: String = ""
     /// Self-rated focus, 1-5. nil = not rated.
     var rating: Int?
+    /// Labels for this session only; the task's tags apply as well.
+    var tags: [String] = []
 
     private enum CodingKeys: String, CodingKey {
-        case id, taskID, start, end, note, billed, paid, diary, rating
+        case id, taskID, start, end, note, billed, paid, diary, rating, tags
     }
     var reportSeconds: TimeInterval?
     var isRunning: Bool { end == nil }
@@ -129,6 +137,7 @@ struct TimeEntry: Identifiable, Codable, Hashable {
         paid = try c.decodeIfPresent(Bool.self, forKey: .paid) ?? false
         diary = try c.decodeIfPresent(String.self, forKey: .diary) ?? ""
         rating = try c.decodeIfPresent(Int.self, forKey: .rating)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
 
     func rawDuration(now: Date = Date()) -> TimeInterval {
@@ -256,8 +265,10 @@ struct FocusInterval: Identifiable, Codable, Hashable {
     var completed: Bool
     /// Time entries recorded during this interval (one per resume after a pause).
     var entryIDs: [UUID] = []
+    /// Times a distracting app was opened during this work interval.
+    var distractions = 0
 
-    init(id: UUID = UUID(), taskID: UUID?, phase: FocusPhase, start: Date, end: Date, completed: Bool, entryIDs: [UUID] = []) {
+    init(id: UUID = UUID(), taskID: UUID?, phase: FocusPhase, start: Date, end: Date, completed: Bool, entryIDs: [UUID] = [], distractions: Int = 0) {
         self.id = id
         self.taskID = taskID
         self.phase = phase
@@ -265,6 +276,7 @@ struct FocusInterval: Identifiable, Codable, Hashable {
         self.end = end
         self.completed = completed
         self.entryIDs = entryIDs
+        self.distractions = distractions
     }
 
     init(from decoder: Decoder) throws {
@@ -276,6 +288,7 @@ struct FocusInterval: Identifiable, Codable, Hashable {
         end = try c.decodeIfPresent(Date.self, forKey: .end) ?? start
         completed = try c.decodeIfPresent(Bool.self, forKey: .completed) ?? false
         entryIDs = try c.decodeIfPresent([UUID].self, forKey: .entryIDs) ?? []
+        distractions = try c.decodeIfPresent(Int.self, forKey: .distractions) ?? 0
     }
 }
 
@@ -316,6 +329,10 @@ struct FocusSettings: Codable, Equatable {
     var tickingVolume: Double = 0.15
     var tickDuringBreaks = false
     var showNotifications = true
+    /// Apps that count as distractions during focus (bundle identifiers).
+    var distractingApps: [String] = []
+    /// What happens when one opens during a work interval.
+    var distractionAction: DistractionAction = .warn
 
     init() {}
 
@@ -342,6 +359,8 @@ struct FocusSettings: Codable, Equatable {
         selectedPresetID = try c.decodeIfPresent(UUID.self, forKey: .selectedPresetID)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         focusOnStart = try c.decodeIfPresent(Bool.self, forKey: .focusOnStart) ?? d.focusOnStart
+        distractingApps = try c.decodeIfPresent([String].self, forKey: .distractingApps) ?? []
+        distractionAction = try c.decodeIfPresent(DistractionAction.self, forKey: .distractionAction) ?? .warn
     }
 
     var selectedPreset: FocusPreset {
@@ -353,6 +372,18 @@ struct FocusSettings: Codable, Equatable {
     }
 
     static let alarmSounds = ["Glass", "Hero", "Ping", "Purr", "Submarine", "Blow", "Bottle", "Frog", "Funk", "Morse", "Pop", "Sosumi", "Tink", "Basso"]
+}
+
+enum DistractionAction: String, Codable, CaseIterable, Identifiable {
+    case off, warn, hide
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .off: return "Do nothing"
+        case .warn: return "Warn me"
+        case .hide: return "Warn me and hide the app"
+        }
+    }
 }
 
 enum DiaryPromptMode: String, Codable, CaseIterable, Identifiable {

@@ -49,13 +49,19 @@ struct ProjectsView: View {
         guard !search.isEmpty else { return true }
         if p.name.localizedCaseInsensitiveContains(search) { return true }
         if store.client(p.clientID)?.name.localizedCaseInsensitiveContains(search) == true { return true }
-        return store.tasks(for: p.id).contains { $0.name.localizedCaseInsensitiveContains(search) }
+        return store.tasks(for: p.id).contains { taskMatches($0) }
+    }
+
+    /// Task name or a tag ("#meeting" or "meeting").
+    private func taskMatches(_ t: TaskItem) -> Bool {
+        let q = search.hasPrefix("#") ? String(search.dropFirst()) : search
+        return t.name.localizedCaseInsensitiveContains(q) || t.tags.contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
     private func visibleTasks(_ p: Project) -> [TaskItem] {
         store.tasks(for: p.id).filter { t in
             (showCompleted || !t.completed || store.runningEntry(for: t.id) != nil) &&
-            (search.isEmpty || p.name.localizedCaseInsensitiveContains(search) || t.name.localizedCaseInsensitiveContains(search))
+            (search.isEmpty || p.name.localizedCaseInsensitiveContains(search) || taskMatches(t))
         }
     }
 
@@ -256,12 +262,14 @@ struct TaskRow: View {
             }
             .buttonStyle(.borderless)
             .help(active ? (inFocus ? "Stop timer and end focus session" : "Stop timer") : startHelp)
+            .accessibilityLabel(active ? "Stop \(task.name)" : "Start \(task.name)")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(task.name)
                     .strikethrough(task.completed)
                     .foregroundStyle(task.completed ? Color.secondary : Color.primary)
                 HStack(spacing: 6) {
+                    if !task.tags.isEmpty { Text(task.tags.map { "#" + $0 }.joined(separator: " ")) }
                     if !task.billable { Text("Non-billable") }
                     if task.billable && store.data.settings.showRevenue {
                         Text("\(store.money(store.rate(for: task)))/h")

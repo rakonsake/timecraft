@@ -64,6 +64,8 @@ struct ReportsView: View {
                     Button("Time Entries as CSV…") { export(originals, json: false) }.disabled(originals.isEmpty)
                     Button("Time Entries as JSON…") { export(originals, json: true) }.disabled(originals.isEmpty)
                     Button("Summary as CSV…") { exportSummary(rows) }
+                    Divider()
+                    Button("Report as PDF…") { exportPDF(originals) }
                 }
                 .frame(width: 100)
                 .disabled(entries.isEmpty)
@@ -245,6 +247,19 @@ struct ReportsView: View {
         }
     }
 
+    private func exportPDF(_ entries: [TimeEntry]) {
+        let start = filter.range.interval?.start ?? entries.map(\.start).min() ?? Date()
+        let end = filter.range.interval?.end ?? Date()
+        let interval = DateInterval(start: start, end: max(start, end))
+        let title = filter.range.preset == .custom || filter.range.preset == .all
+            ? "Time report" : "Time report · \(filter.range.preset.rawValue)"
+        let doc = ReviewDocument(title: title, interval: interval, previous: nil, includeDiary: false, forPrint: true, baseFilter: filter)
+            .environmentObject(store)
+        if let data = PDFMaker.make(doc) {
+            FileSaver.save(data, suggestedName: "TimeCraft-report-\(filter.range.fileLabel).pdf", type: .pdf)
+        }
+    }
+
     private func exportSummary(_ rows: [ReportRow]) {
         var lines = [[grouping.rawValue, "Hours", "Billable Hours", "Revenue", "Unbilled"].map(Exporter.csvField).joined(separator: ",")]
         for r in rows {
@@ -271,6 +286,7 @@ struct Tile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -298,7 +314,7 @@ enum Exporter {
 
     static func csv(_ entries: [TimeEntry], store: Store) -> Data {
         let header = ["Date", "Start", "End", "Duration (h:mm)", "Duration (hours)", "Client", "Project", "Task",
-                      "Billable", "Hourly Rate", "Amount", "Currency", "Billed", "Paid", "Note"]
+                      "Billable", "Hourly Rate", "Amount", "Currency", "Billed", "Paid", "Note", "Tags"]
         var lines = [header.map(csvField).joined(separator: ",")]
         for e in entries {
             let t = store.task(e.taskID)
@@ -318,7 +334,8 @@ enum Exporter {
                 store.data.settings.currencyCode,
                 e.billed ? "yes" : "no",
                 e.paid ? "yes" : "no",
-                e.note
+                e.note,
+                Tags.text(store.tags(for: e))
             ]
             lines.append(fields.map(csvField).joined(separator: ","))
         }
@@ -341,6 +358,7 @@ enum Exporter {
         let billed: Bool
         let paid: Bool
         let note: String
+        let tags: [String]
     }
 
     static func json(_ entries: [TimeEntry], store: Store) -> Data {
@@ -355,7 +373,7 @@ enum Exporter {
                        hourlyRate: t.map { store.rate(for: $0) } ?? 0,
                        amount: store.amount(e),
                        currency: store.data.settings.currencyCode,
-                       billed: e.billed, paid: e.paid, note: e.note)
+                       billed: e.billed, paid: e.paid, note: e.note, tags: store.tags(for: e))
         }
         return (try? Store.encoder.encode(rows)) ?? Data()
     }

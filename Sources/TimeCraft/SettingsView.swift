@@ -9,6 +9,7 @@ struct SettingsView: View {
 
     @ObservedObject private var engine = FocusEngine.shared
     @State private var loginMessage = ""
+    @State private var showImport = false
     var body: some View {
         if store.loadFailed { dataTab.frame(width: 620, height: 530) } else { TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
@@ -92,6 +93,7 @@ struct SettingsView: View {
                 Text("Recording stops when a focus interval ends and starts again with the next interval.")
                     .readingFont(-2).foregroundStyle(.secondary)
             }
+            DistractionSettings()
             Section("Sounds") {
                 HStack {
                     Picker("Alarm", selection: $store.data.settings.focus.alarmSound) {
@@ -140,6 +142,12 @@ struct SettingsView: View {
                     .readingFont(-2).foregroundStyle(.secondary)
             }
             if let error = store.lastError { Text(error).foregroundStyle(.red) }
+            Section("Import") {
+                Button("Import Time from CSV or Tyme 2…") { showImport = true }
+                Text("Brings in sessions from a CSV file or from Tyme 2. Existing sessions are skipped and a backup is saved first.")
+                    .readingFont(-2).foregroundStyle(.secondary)
+            }
+            .sheet(isPresented: $showImport) { ImportView().environmentObject(store) }
             MigrationControls()
             Section("Restore") {
                 Button("Restore from Backup…") { restore() }

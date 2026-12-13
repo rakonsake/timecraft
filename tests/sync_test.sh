@@ -1,8 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-APP="${1:-build/$(cat VERSION)/TimeCraft.app}"
-if [[ $# == 0 && ! -d "$APP" ]]; then APP="build/TimeCraft.app"; fi
+APP="${1:-build/app.noindex/TimeCraft.app}"
 BIN="$APP/Contents/MacOS/TimeCraft"
 version=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")
 test "$version" = "$(cat VERSION)" || { echo "Unexpected app version $version"; exit 1; }

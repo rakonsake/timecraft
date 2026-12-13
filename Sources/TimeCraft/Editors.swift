@@ -123,6 +123,14 @@ struct TaskEditor: View {
                     }
                     Toggle("Billable", isOn: $draft.billable)
                     Toggle("Completed", isOn: $draft.completed)
+                    TagField(tags: $draft.tags)
+                    if store.data.settings.focus.enabled {
+                        Picker("Focus preset", selection: $draft.focusPresetID) {
+                            Text("The one chosen when starting").tag(UUID?.none)
+                            ForEach(store.data.settings.focus.presets) { p in Text("\(p.name) (\(p.summary))").tag(UUID?.some(p.id)) }
+                        }
+                        .help("Focus sessions for this task use this preset")
+                    }
                 }
                 Section("Rate") {
                     Toggle("Use a custom hourly rate", isOn: Binding(
@@ -171,7 +179,7 @@ struct TaskEditor: View {
             .formStyle(.grouped)
             SheetButtons(canSave: !draft.name.trimmingCharacters(in: .whitespaces).isEmpty) { store.upsert(draft) }
         }
-        .frame(width: 460, height: 600)
+        .frame(width: 460, height: 660)
     }
 }
 
@@ -209,6 +217,10 @@ struct EntryEditor: View {
                     }
                 }
                 TextField("Note", text: $draft.note, axis: .vertical).lineLimit(2...5)
+                TagField(title: "Session tags", tags: $draft.tags)
+                if let taskTags = store.task(draft.taskID)?.tags, !taskTags.isEmpty {
+                    LabeledContent("Task tags", value: taskTags.map { "#" + $0 }.joined(separator: " "))
+                }
                 TextField("Diary (private, not exported)", text: $draft.diary, axis: .vertical).lineLimit(2...8)
                 LabeledContent("Focus rating") { RatingPicker(rating: $draft.rating) }
                 Toggle("Billed", isOn: $draft.billed)

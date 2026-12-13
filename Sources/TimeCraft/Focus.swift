@@ -22,6 +22,11 @@ final class FocusEngine: ObservableObject {
     private var phaseStart: Date?
     /// Entries recorded during the current work interval.
     private var currentEntryIDs: [UUID] = []
+    /// Distracting apps opened during the current work interval (see DistractionGuard).
+    @Published private(set) var distractions = 0
+    func noteDistraction() { if phase == .work && phaseStart != nil { distractions += 1 } }
+    /// True while a work interval is counting down (not paused, not waiting).
+    var isWorking: Bool { phase == .work && phaseStart != nil && pausedRemaining == nil }
     private var timer: Timer?
     private var tickSound: NSSound?
     private var askedForNotifications = false
@@ -134,6 +139,7 @@ final class FocusEngine: ObservableObject {
         endsAt = Date().addingTimeInterval(length(of: p))
         pausedRemaining = nil
         currentEntryIDs = []
+        distractions = 0
         if p == .work { startRecording() }
         ensureTimer()
     }
@@ -170,7 +176,7 @@ final class FocusEngine: ObservableObject {
         // Only keep links to entries that still exist (very short ones may have been discarded).
         let links = currentEntryIDs.filter { store.entry($0) != nil }
         store.data.focusIntervals.append(
-            FocusInterval(taskID: taskID, phase: p, start: s, end: max(end, s), completed: completed, entryIDs: links))
+            FocusInterval(taskID: taskID, phase: p, start: s, end: max(end, s), completed: completed, entryIDs: links, distractions: p == .work ? distractions : 0))
     }
 
     private func finishCurrentWithoutAdvancing() {
@@ -242,7 +248,9 @@ enum TimerControl {
     static func start(taskID: UUID, withFocus: Bool? = nil, presetID: UUID? = nil) {
         let f = store.data.settings.focus
         if f.enabled && (withFocus ?? f.focusOnStart) {
-            focus.startWork(taskID: taskID, presetID: presetID ?? f.selectedPresetID)
+            // Order: a preset picked for this start, then the task's own preset, then the selected one.
+            let taskPreset = store.task(taskID)?.focusPresetID.flatMap { id in f.presets.contains { $0.id == id } ? id : nil }
+            focus.startWork(taskID: taskID, presetID: presetID ?? taskPreset ?? f.selectedPresetID)
         } else {
             if focus.isActive && !store.data.settings.allowSimultaneousTimers { focus.stop() }
             store.start(taskID: taskID)
@@ -413,6 +421,7 @@ struct PresetsEditor: View {
                             .buttonStyle(.borderless)
                             .disabled(store.data.settings.focus.presets.count <= 1)
                             .help("Delete this preset")
+                            .accessibilityLabel("Delete preset \(p.name)")
                         }
                         HStack {
                             Stepper("Focus \(p.workMinutes) min", value: $p.workMinutes, in: 1...240)
@@ -501,6 +510,10 @@ struct FocusView: View {
 
                 weekChart
                 todayList
+                FocusInsights(interval: Calendar.current.date(byAdding: .day, value: -29, to: Calendar.current.startOfDay(for: Date()))
+                    .map { DateInterval(start: $0, end: Date().addingTimeInterval(1)) })
+                    .frame(maxWidth: 640)
+                Text("Insights cover the last 30 days. The Review section shows any week or month.").readingFont(-2).foregroundStyle(.secondary)
             }
             .padding(24)
             .frame(maxWidth: .infinity)

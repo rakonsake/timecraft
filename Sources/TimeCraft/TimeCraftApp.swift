@@ -17,6 +17,12 @@ struct TimeCraftApp: App {
                 .frame(minWidth: 900, minHeight: 560)
         }
         .commands {
+            CommandGroup(after: .toolbar) {
+                Button("Bigger Text") { TextSize.change(1) }.keyboardShortcut("+", modifiers: .command)
+                Button("Smaller Text") { TextSize.change(-1) }.keyboardShortcut("-", modifiers: .command)
+                Button("Actual Text Size") { TextSize.reset() }.keyboardShortcut("0", modifiers: .command)
+                Divider()
+            }
             CommandMenu("Timer") {
                 Button("Start / Stop Last Task") { TimerControl.toggleLast() }
                     .keyboardShortcut("t", modifiers: [.command, .shift]).disabled(store.loadFailed)
@@ -62,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Store.shared.applyHotkeySetting()
         SyncEngine.shared.start()
         AppActivity.watch()
+        DistractionGuard.shared.start()
+        AttachmentSync.shared.start()
         // A Mac that sleeps with a timer running: on wake, ask what to do with the sleep time,
         // using the same choices as idle detection (when idle detection is on).
         let ws = NSWorkspace.shared.notificationCenter

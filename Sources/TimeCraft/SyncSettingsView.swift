@@ -15,19 +15,18 @@ struct SyncSettingsView: View {
                 }))
                 Text("Off keeps diary edits local. Work notes still sync. Old change logs retain previously shared text. Update all Macs to 0.8.1 first.").readingFont(-2)
                 if let folder = sync.folderURL {
-                    Button("Exchange attachment copies…") {
-                        guard confirm("Copy documents both ways?", "Files for matching sessions will be readable in the shared folder. This adds missing copies only. Deleted files may return.", button: "Copy") else { return }
-                        do {
-                            let store = Store.shared
-                            try store.snapshot()
-                            let sent = try SessionFiles.mergeCopies(store.data.entries, from: store.folderURL, to: folder)
-                            let received = try SessionFiles.mergeCopies(store.data.entries, from: folder, to: store.folderURL)
-                            fileStatus = "Sent \(sent), received \(received)."
-                        } catch { fileStatus = error.localizedDescription }
+                    let plain = folder.appendingPathComponent("Attachments")
+                    if FileManager.default.fileExists(atPath: plain.path) {
+                        Button("Move Unencrypted Attachment Copies to Trash…") {
+                            guard confirm("Move the unencrypted copies to the Trash?", "0.8.1 put readable copies in \(plain.path). Your own attachments on each Mac are not touched, and encrypted sync below replaces this.", button: "Move to Trash") else { return }
+                            do { try FileManager.default.trashItem(at: plain, resultingItemURL: nil); fileStatus = "Moved to the Trash." }
+                            catch { fileStatus = error.localizedDescription }
+                        }
+                        if !fileStatus.isEmpty { Text(fileStatus) }
                     }
-                    if !fileStatus.isEmpty { Text(fileStatus) }
                 }
             }
+            if sync.folderURL != nil { AttachmentSyncSettings() }
             Section("Sync folder") {
                 if let folder = sync.folderURL {
                     LabeledContent("Folder", value: folder.path)

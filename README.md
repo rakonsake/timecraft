@@ -1,6 +1,6 @@
 # TimeCraft
 
-A personal time tracker for macOS. No account, no subscription: records live locally with optional folder sync. See [the 0.8 guide](TIMECRAFT-0.8.md) for files and migration.
+A personal time tracker for macOS. No account, no subscription: records live locally with optional folder sync. See [the user guide](USER-GUIDE.md) for files and migration.
 
 ## Build
 
@@ -8,7 +8,7 @@ Needs macOS 14 or later and Xcode or the Command Line Tools (`xcode-select --ins
 
 ```bash
 ./build.sh
-cp -R build/TimeCraft.app /Applications/
+cp -R build/app.noindex/TimeCraft.app /Applications/
 open /Applications/TimeCraft.app
 ```
 

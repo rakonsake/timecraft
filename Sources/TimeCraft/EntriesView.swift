@@ -74,11 +74,19 @@ struct EntryFilter {
     var projectID: UUID?
     var billing: BillingFilter = .all
     var includeNonBillable = true
+    var taskID: UUID?
+    var tag: String?
+    /// Smart search text (see SmartQuery).
+    var query = ""
+    /// The Diary searches diary text too; other lists do not.
+    var searchDiary = false
+    var isNarrowed: Bool { clientID != nil || projectID != nil || taskID != nil || tag != nil || !query.isEmpty || billing != .all }
 }
 
 extension Store {
     func filteredEntries(_ f: EntryFilter, includeOverlaps: Bool = false) -> [TimeEntry] {
         let range = f.range.interval
+        let query = SmartQuery(f.query)
         return data.entries.filter { e in
             if let range {
                 guard e.start < range.end, e.start >= range.start || (includeOverlaps && (e.end ?? Date()) > range.start) else { return false }
@@ -87,7 +95,10 @@ extension Store {
             if let pid = f.projectID, t.projectID != pid { return false }
             if let cid = f.clientID, project(t.projectID)?.clientID != cid { return false }
             if !f.includeNonBillable && !t.billable { return false }
-            return f.billing.matches(e)
+            if let tid = f.taskID, e.taskID != tid { return false }
+            if let tag = f.tag, !tags(for: e).contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { return false }
+            guard f.billing.matches(e) else { return false }
+            return query.isEmpty || matches(e, query, includeDiary: f.searchDiary)
         }
         .sorted { $0.start > $1.start }
     }
@@ -97,10 +108,14 @@ struct FilterBar: View {
     @EnvironmentObject var store: Store
     @Binding var filter: EntryFilter
     var showBilling = true
+    var showSearch = true
+    /// Optional controls placed at the end of the second row (for example the Diary's options).
+    var extra: AnyView = AnyView(EmptyView())
 
     var body: some View {
         // Pickers shrink with the window instead of forcing it wider (labels hidden; the
         // options name themselves: "This Week", "All Clients", "All Projects"...).
+        VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
             Picker("Period", selection: $filter.range.preset) {
                 ForEach(RangePreset.allCases) { p in Text(p.rawValue).tag(p) }
@@ -131,6 +146,28 @@ struct FilterBar: View {
             .labelsHidden()
             .frame(minWidth: 90, maxWidth: 170)
             .help("Project")
+            Picker("Task", selection: $filter.taskID) {
+                Text("All Tasks").tag(UUID?.none)
+                ForEach(store.data.tasks.filter { t in
+                    (filter.projectID == nil || t.projectID == filter.projectID)
+                        && (filter.clientID == nil || store.project(t.projectID)?.clientID == filter.clientID)
+                }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { t in
+                    Text(t.name).tag(UUID?.some(t.id))
+                }
+            }
+            .labelsHidden()
+            .frame(minWidth: 80, maxWidth: 160)
+            .help("Task")
+            let tags = store.allTags
+            if !tags.isEmpty {
+                Picker("Tag", selection: $filter.tag) {
+                    Text("All Tags").tag(String?.none)
+                    ForEach(tags, id: \.self) { t in Text("#" + t).tag(String?.some(t)) }
+                }
+                .labelsHidden()
+                .frame(minWidth: 70, maxWidth: 140)
+                .help("Tag")
+            }
             if showBilling {
                 Picker("Billing", selection: $filter.billing) {
                     ForEach(BillingFilter.allCases) { b in Text(b.rawValue).tag(b) }
@@ -141,10 +178,35 @@ struct FilterBar: View {
             }
             Spacer(minLength: 0)
         }
+        HStack(spacing: 8) {
+            if showSearch {
+                SmartSearchField(text: $filter.query, prompt: filter.searchDiary ? "Search diary (#tag, >1h …)" : "Search (#tag, project:, >1h …)")
+                    .frame(minWidth: 160, maxWidth: 360)
+            }
+            if filter.isNarrowed {
+                Button("Clear") {
+                    filter.clientID = nil; filter.projectID = nil; filter.taskID = nil
+                    filter.tag = nil; filter.query = ""; filter.billing = .all
+                }
+                .buttonStyle(.borderless)
+                .help("Clear all filters except the period")
+            }
+            Spacer(minLength: 0)
+            extra
+        }
+        }
         .padding(10)
         .onChange(of: filter.clientID) {
             if let pid = filter.projectID, store.project(pid)?.clientID != filter.clientID, filter.clientID != nil {
                 filter.projectID = nil
+            }
+            if let tid = filter.taskID, filter.clientID != nil, store.project(store.task(tid)?.projectID)?.clientID != filter.clientID {
+                filter.taskID = nil
+            }
+        }
+        .onChange(of: filter.projectID) {
+            if let tid = filter.taskID, filter.projectID != nil, store.task(tid)?.projectID != filter.projectID {
+                filter.taskID = nil
             }
         }
     }
@@ -155,6 +217,7 @@ struct EntriesView: View {
     @State private var filter = EntryFilter()
     @State private var selection = Set<UUID>()
     @State private var editing: EditTarget?
+    @State private var showImport = false
 
     private let timeFmt: DateFormatter = {
         let f = DateFormatter()
@@ -193,6 +256,10 @@ struct EntriesView: View {
                     .width(min: 80, ideal: 140)
                 TableColumn("Note") { e in Text(e.note).lineLimit(1).help(e.note) }
                     .width(min: 60, ideal: 160)
+                TableColumn("Tags") { e in
+                    Text(store.tags(for: e).map { "#" + $0 }.joined(separator: " ")).lineLimit(1).foregroundStyle(.secondary)
+                }
+                .width(min: 40, ideal: 90)
                 TableColumn("Amount") { e in
                     Text(store.isBillable(e) ? store.money(store.amount(e)) : "—").monospacedDigit()
                 }
@@ -247,11 +314,18 @@ struct EntriesView: View {
                 }
                 .disabled(defaultTaskID() == nil)
                 .help("Add a time entry by hand")
+                Button {
+                    showImport = true
+                } label: {
+                    Label("Import", systemImage: "square.and.arrow.down")
+                }
+                .help("Import sessions from a CSV file or Tyme 2")
             }
         }
         .sheet(item: $editing) { target in
             EditorSheet(target: target).environmentObject(store)
         }
+        .sheet(isPresented: $showImport) { ImportView().environmentObject(store) }
     }
 
     @ViewBuilder

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.5 (2026-12-13)
+One batch covering the planned 0.8.3 to 0.9.5 releases.
+
+- 0.8.3 Interface: text size up to 24 pt with Command-Plus/Minus/0; Command-1…7 switch sections; accessibility labels for icon-only buttons and combined labels for summary tiles; build copies go to build/app.noindex so Spotlight and Launchpad only list the installed app.
+- 0.9.0 Import: CSV import with column mapping, date-order choice, Buddhist-era years, past-midnight sessions, name matching and duplicate skipping, backup first. Experimental direct import from Tyme 2 via AppleScript (untested: Tyme 2 is not installed on the development Mac).
+- 0.9.1 Tags on tasks and sessions; filters by task and tag; smart search with operators (#tag, project:, client:, task:, >1h, <30m, is:, has:, rating:, -exclude, "phrases") in Time Entries, Reports and Diary; tags in CSV/JSON exports; per-task focus preset.
+- 0.9.2 Encrypted attachment sync through the sync folder (AES-256-GCM, PBKDF2-SHA256 600k passphrase key in the Keychain, hidden file names, add-only). Replaces 0.8.1's plain "Exchange attachment copies", with a button to trash old plain copies.
+- 0.9.3 Review section (week/month) with comparison to the previous period, project bars, daily chart, tags, notes; A4 PDF export; Reports › Export › Report as PDF.
+- 0.9.5 Distraction nudges during focus (count, notice, optional hide) and Focus insights (completion rate, distractions, streak, rating with/without focus, best hours and weekdays).
+- Data: new optional fields tags (tasks, entries), focusPresetID (tasks), distractions (focus intervals), distractingApps/distractionAction (settings). Older versions ignore them, but an older version that edits a record drops its tags on sync, so update every Mac.
+
 ## 0.8.2 (2026-12-12)
 Reliability release. No data format change.
 
