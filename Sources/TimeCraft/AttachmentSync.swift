@@ -491,8 +491,14 @@ final class AttachmentSync: ObservableObject {
                             }
                             continue
                         }
-                        if !R.isRemoval, content(R) == L { record(R.tag, L); continue }   // same content both sides
                         let newer = M.map { descends(R, from: $0) } ?? true
+                        if !R.isRemoval, content(R) == L {
+                            // Same content on both sides. Remember the folder's revision only if it is newer than
+                            // ours: an older revision with the same content (A, B, then A again) must not become
+                            // the base, or the next partial view of the folder could roll the document back.
+                            if newer { record(R.tag, L) }
+                            continue
+                        }
                         guard newer else {
                             // The sync folder shows only older revisions (not downloaded yet, or the newest is damaged).
                             wait("the sync folder does not show this Mac's latest version yet, so it was kept.")

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.10 (2026-12-13)
+From the independent review of 0.9.9.
+
+- Attachments: when the sync folder showed an older revision with the same content as this Mac's (history A, B, then A again, arriving in pieces), 0.9.9 remembered that older revision as its base, so the next partial view could briefly roll the document back to B, or briefly remove a document that had been put back. Now a revision is only remembered when it is newer than this Mac's. 1 new regression check covering both cases.
+
 ## 0.9.9 (2026-12-13)
 Sync reliability, from the independent review of 0.9.8 (each case reproduced first, then made a regression check), and one removal.
 

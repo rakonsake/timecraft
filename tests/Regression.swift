@@ -411,6 +411,50 @@ import SwiftUI
             engine.disconnect()
         }
         print("PASS reconnecting record sync never overwrites newer changes with old data")
+        // 0.9.10: the sync folder showing history in pieces (only V1, then V1+V2) never rolls back.
+        do {
+            func byAge(_ dir: URL) throws -> [URL] {
+                try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter { $0.pathExtension == "tcf" }
+                    .sorted { Int64($0.lastPathComponent.split(separator: "-")[1])! < Int64($1.lastPathComponent.split(separator: "-")[1])! }
+            }
+            for removal in [false, true] {
+                let aid = UUID(), tag = removal ? "pieceRm" : "pieceAba"
+                let a = root.appendingPathComponent(tag + "A"), b = root.appendingPathComponent(tag + "B"), r = root.appendingPathComponent(tag + "Remote")
+                let af = SessionFiles.directory(a, aid).appendingPathComponent("doc.md"), bf = SessionFiles.directory(b, aid).appendingPathComponent("doc.md")
+                let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
+                try fm.createDirectory(at: af.deletingLastPathComponent(), withIntermediateDirectories: true)
+                func run(_ loc: URL, _ t: Double) -> AttachmentSync.Result {
+                    AttachmentSync.exchange(entries: [aid], local: loc, remote: r, key: attKey, now: Date(timeIntervalSince1970: t))
+                }
+                try Data("Original".utf8).write(to: af)
+                precondition(run(a, 1).sent == 1 && run(b, 2).received == 1)
+                if removal {
+                    try fm.removeItem(at: af)
+                    try AttachmentSync.recordRemoval(local: a, remote: r, key: attKey, entryID: aid, name: "doc.md")
+                    precondition(run(a, 3).removed == 1 && run(b, 4).removed == 1)
+                } else {
+                    try Data("Intermediate".utf8).write(to: af)
+                    precondition(run(a, 3).sent == 1 && run(b, 4).received == 1)
+                }
+                try Data("Original".utf8).write(to: af)
+                precondition(run(a, 5).sent == 1 && run(b, 6).received == 1)
+                let files = try byAge(dirR)
+                precondition(files.count == 3)
+                let park = root.appendingPathComponent(tag + "Park")
+                try fm.createDirectory(at: park, withIntermediateDirectories: true)
+                // The folder shows only V1, then V1 and V2, then everything.
+                for f in files.dropFirst() { try fm.moveItem(at: f, to: park.appendingPathComponent(f.lastPathComponent)) }
+                _ = run(b, 7)
+                precondition((try? Data(contentsOf: bf)) == Data("Original".utf8))
+                try fm.moveItem(at: park.appendingPathComponent(files[1].lastPathComponent), to: files[1])
+                let w = run(b, 8)
+                precondition(w.waiting == 1 && w.received == 0 && w.removed == 0 && (try? Data(contentsOf: bf)) == Data("Original".utf8))
+                try fm.moveItem(at: park.appendingPathComponent(files[2].lastPathComponent), to: files[2])
+                let done = run(b, 9)
+                precondition(done.waiting == 0 && done.received == 0 && done.removed == 0 && (try? Data(contentsOf: bf)) == Data("Original".utf8))
+            }
+        }
+        print("PASS history arriving in pieces never rolls back or removes a document, even when content repeats")
         // Two sessions in the same minute are both imported; importing again skips both.
         let t0 = Date(timeIntervalSince1970: 1_765_000_020)
         let quick = [ImportRow(project: "Quick", task: "Calls", start: t0, end: t0.addingTimeInterval(10), note: "First"),
