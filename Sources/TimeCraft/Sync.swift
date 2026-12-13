@@ -51,6 +51,11 @@ final class SyncEngine: ObservableObject {
         var offsets: [String: UInt64] = [:]
         var devices: [String: DeviceInfo] = [:]
         var lastSync: Date?
+        /// The folder these stamps belong to. Kept after Disconnect, so reconnecting to the same
+        /// folder only sends what changed here in the meantime.
+        var knownFolder: String?
+        /// Set by Connect: the next sync reads the folder before sending anything.
+        var joinPending: Bool?
     }
 
     @Published private(set) var folderURL: URL?
@@ -70,6 +75,9 @@ final class SyncEngine: ObservableObject {
     }
 
     @Published private(set) var shareDiary = false
+    /// After connecting: records changed both here and on another device while apart. The other
+    /// device's version was kept; this Mac's is in the backup made when connecting.
+    @Published private(set) var joinConflicts = 0
 
     func setDiarySharing(_ value: Bool) {
         guard value != shareDiary else { return }
@@ -114,6 +122,7 @@ final class SyncEngine: ObservableObject {
             s.hardwareID = hw
             s.offsets = [:]
         }
+        if s.knownFolder == nil { s.knownFolder = s.folderPath }
         state = s
         shareDiary = s.shareDiary ?? (s.folderPath != nil)
         folderURL = s.folderPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -146,15 +155,21 @@ final class SyncEngine: ObservableObject {
         }
         guard Store.shared.backupNow() else { lastError = "Backup failed. Sync was not connected."; return target }
         state.shareDiary = shareDiary
-        // A fresh join: forget what this device knew about any earlier folder.
+        if state.knownFolder != target.path {
+            // A different folder: forget what this device knew about any earlier one.
+            state.stamps = [:]
+            state.devices = [:]
+            state.lastSync = nil
+            devices = [:]
+            lastSync = nil
+        }
+        // Same folder again: keep the stamps, so only records changed here while disconnected are sent.
         state.folderPath = target.path
-        state.stamps = [:]
-        state.offsets = [:]
-        state.devices = [:]
-        state.lastSync = nil
+        state.knownFolder = target.path
+        state.offsets = [:]          // read every device's file again (re-applying is harmless)
+        state.joinPending = true     // read before sending, so old data here never overrides newer data there
+        joinConflicts = 0
         folderURL = target
-        devices = [:]
-        lastSync = nil
         saveState()
         syncNow()
         return target
@@ -183,6 +198,24 @@ final class SyncEngine: ObservableObject {
         isSyncing = true
         defer { isSyncing = false }
         lastError = nil
+        if state.joinPending == true {
+            // Joining: take in the folder first, then send only what is new or changed here.
+            guard !Store.shared.loadFailed else {
+                lastError = "Sync paused: your data file could not be read. Restore a backup in Settings › Data, then sync resumes."
+                return
+            }
+            joinConflicts = pullRemoteChanges(joining: true)
+            guard lastError == nil else { return }
+            state.joinPending = nil
+            saveState()
+            pushLocalChanges()
+            if lastError == nil {
+                state.lastSync = Date()
+                lastSync = state.lastSync
+                saveState()
+            }
+            return
+        }
         pushLocalChanges()
         guard !Store.shared.loadFailed, lastError == nil else { return }
         pullRemoteChanges()
@@ -250,19 +283,29 @@ final class SyncEngine: ObservableObject {
     }
 
     /// Reads what other devices wrote since last time and applies every change newer than ours.
-    func pullRemoteChanges() {
-        guard let folder = folderURL else { return }
+    /// When joining, returns how many records had unsent changes here that a newer change replaced.
+    @discardableResult
+    func pullRemoteChanges(joining: Bool = false) -> Int {
+        guard let folder = folderURL else { return 0 }
         let names: [String]
         do {
             names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         } catch {
             lastError = "Could not read the sync folder: \(error.localizedDescription)"
-            return
+            return 0
         }
         let previous = state
         var data = Store.shared.data
         var changed = false
         var devs = state.devices
+        // Records changed here but not sent yet (only possible while joining).
+        var unsent = Set<String>()
+        if joining {
+            for r in SyncEngine.records(of: data, share: shareDiary) where state.stamps[r.key]?.h != SyncEngine.hash(r.json) {
+                unsent.insert(r.key)
+            }
+        }
+        var overridden = Set<String>()
 
         for name in names where name.hasSuffix(".jsonl") && name != "\(state.deviceID).jsonl" {
             let device = String(name.dropLast(6))
@@ -286,14 +329,19 @@ final class SyncEngine: ObservableObject {
                 var incoming = Stamp(t: t, d: d, h: nil, del: del)
                 if let cur = state.stamps[key], !incoming.isNewer(than: cur) { continue }
                 if del {
-                    if SyncEngine.remove(kind: kind, id: id, from: &data) { changed = true }
+                    if SyncEngine.remove(kind: kind, id: id, from: &data) {
+                        changed = true
+                        if unsent.contains(key) { overridden.insert(key) }
+                    }
                 } else {
+                    let before = unsent.contains(key) ? SyncEngine.records(of: data, share: shareDiary).first { $0.key == key }.map { SyncEngine.hash($0.json) } : nil
                     guard let rec = obj["rec"] as? [String: Any],
                           let recID = rec["id"] as? String, recID.lowercased() == id.lowercased(),
                           let recData = try? JSONSerialization.data(withJSONObject: rec),
                           let json = SyncEngine.put(kind: kind, json: recData, into: &data, share: shareDiary) else { continue }
                     incoming.h = SyncEngine.hash(json)
                     changed = true
+                    if let before, before != incoming.h { overridden.insert(key) }
                 }
                 state.stamps[key] = incoming
             }
@@ -311,10 +359,11 @@ final class SyncEngine: ObservableObject {
                 state = previous
                 devices = previous.devices
                 lastError = "Cannot apply remote changes: " + error.localizedDescription
-                return
+                return 0
             }
         }
         saveState()
+        return overridden.count
     }
 
     // MARK: Records

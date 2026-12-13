@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.9 (2026-12-13)
+Sync reliability, from the independent review of 0.9.8 (each case reproduced first, then made a regression check), and one removal.
+
+- Record sync, reconnecting: Connect no longer forgets what this Mac already synced when it is the same folder, and it always reads the folder before sending anything. Before, a Mac that reconnected sent its old copy of every record stamped "now", which overwrote newer changes made on other devices. Records changed both here and elsewhere while apart keep the other device's newer version; Settings › Sync says how many, and this Mac's version is in the backup made when connecting.
+- Attachments: each change gets its own random revision id, separate from the content. Before, returning a document to earlier content (A, B, then A again) reused A's id, so a sync folder that had not caught up could roll it back to B; a document restored after a removal could be removed again the same way.
+- A removal made in TimeCraft stays pending until it is written to the sync folder, also while the folder does not show the document yet.
+- Removed: direct import from Tyme 2 (and the Automation permission it needed). CSV import stays, for files from TimeCraft, spreadsheets or any other tracker.
+
 ## 0.9.8 (2026-12-13)
 Fixes from the independent review of 0.9.7. ChatGPT's sync probes were reproduced on the Mac first.
 

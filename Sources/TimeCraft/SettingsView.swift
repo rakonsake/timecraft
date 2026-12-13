@@ -143,8 +143,8 @@ struct SettingsView: View {
             }
             if let error = store.lastError { Text(error).foregroundStyle(.red) }
             Section("Import") {
-                Button("Import Time from CSV or Tyme 2…") { showImport = true }
-                Text("Brings in sessions from a CSV file or from Tyme 2. Existing sessions are skipped and a backup is saved first.")
+                Button("Import Time from CSV…") { showImport = true }
+                Text("Brings in sessions from a CSV file. Existing sessions are skipped and a backup is saved first.")
                     .readingFont(-2).foregroundStyle(.secondary)
             }
             .sheet(isPresented: $showImport) { ImportView().environmentObject(store) }

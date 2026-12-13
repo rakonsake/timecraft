@@ -71,7 +71,7 @@ Status: ✅ in v0.1 · 🔜 planned next · 💤 later / optional · ✖️ not 
 |---|---|---|
 | Local storage, no account, no subscription | — | ✅ (JSON file in Application Support) |
 | Automatic backups, restore from backup | yes | ✅ (every 8 h, keeps 30) |
-| **Import your existing Tyme2 data** | — | 🔜 top priority |
+| Import existing time data | — | ✅ CSV import with column mapping (0.9.0). Direct Tyme 2 import was removed in 0.9.9: TimeCraft stays independent of Tyme. |
 | CSV import with column mapping | yes | 🔜 |
 | iCloud sync with iPhone/iPad | yes | 💤 (no iPhone app planned) |
 | Calendar sync | yes | 💤 |

@@ -319,7 +319,7 @@ struct EntriesView: View {
                 } label: {
                     Label("Import", systemImage: "square.and.arrow.down")
                 }
-                .help("Import sessions from a CSV file or Tyme 2")
+                .help("Import sessions from a CSV file")
             }
         }
         .sheet(item: $editing) { target in

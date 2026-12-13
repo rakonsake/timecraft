@@ -130,6 +130,12 @@ import SwiftUI
         let remoteRoot = root.appendingPathComponent("cloud")
         let peerRoot = root.appendingPathComponent("peer2")
         AttachmentSync.removeFile = { try FileManager.default.removeItem(at: $0) }
+        /// The newest revision file in a session's sync folder (by the milliseconds in its name).
+        func newestFile(_ dir: URL) throws -> URL {
+            try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "tcf" }
+                .max { Int64($0.lastPathComponent.split(separator: "-")[1])! < Int64($1.lastPathComponent.split(separator: "-")[1])! }!
+        }
         func sync(_ local: URL, _ ids: [UUID] = [e.id], key: SymmetricKey = attKey) -> AttachmentSync.Result {
             AttachmentSync.exchange(entries: ids, local: local, remote: remoteRoot, key: key)
         }
@@ -269,8 +275,7 @@ import SwiftUI
             try Data("v2".utf8).write(to: af)
             precondition(run(a, 3).sent == 1 && run(b, 4).received == 1)
             let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
-            let v2 = AttachmentSync.versionTag(aid, "demo.md", content: Data("v2".utf8), key: attKey)
-            let v2file = try fm.contentsOfDirectory(at: dirR, includingPropertiesForKeys: nil).first { $0.lastPathComponent.contains("-\(v2)-") }!
+            let v2file = try newestFile(dirR)
             // Not downloaded yet: only v1 is visible.
             let hidden = root.appendingPathComponent("rollHidden.tcf")
             try fm.moveItem(at: v2file, to: hidden)
@@ -309,6 +314,103 @@ import SwiftUI
             precondition(AttachmentSync.exchange(entries: [aid], local: a, remote: r2, key: attKey).removed == 0)
         }
         print("PASS a pending removal does not carry over to another sync folder or key")
+        // 0.9.9: ChatGPT's 0.9.8 review scenarios.
+        do {
+            func pair(_ tag: String) throws -> (UUID, URL, URL, URL, URL, URL) {
+                let aid = UUID()
+                let a = root.appendingPathComponent(tag + "A"), b = root.appendingPathComponent(tag + "B"), r = root.appendingPathComponent(tag + "Remote")
+                let af = SessionFiles.directory(a, aid).appendingPathComponent("doc.md"), bf = SessionFiles.directory(b, aid).appendingPathComponent("doc.md")
+                try fm.createDirectory(at: af.deletingLastPathComponent(), withIntermediateDirectories: true)
+                return (aid, a, b, r, af, bf)
+            }
+            func run(_ aid: UUID, _ loc: URL, _ r: URL, _ t: Double) -> AttachmentSync.Result {
+                AttachmentSync.exchange(entries: [aid], local: loc, remote: r, key: attKey, now: Date(timeIntervalSince1970: t))
+            }
+            // A -> B -> A, then the sync folder shows only up to B: no rollback to B.
+            do {
+                let (aid, a, b, r, af, bf) = try pair("aba")
+                let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
+                try Data("Original".utf8).write(to: af)
+                precondition(run(aid, a, r, 1).sent == 1 && run(aid, b, r, 2).received == 1)
+                try Data("Intermediate".utf8).write(to: af)
+                precondition(run(aid, a, r, 3).sent == 1 && run(aid, b, r, 4).received == 1)
+                try Data("Original".utf8).write(to: af)
+                precondition(run(aid, a, r, 5).sent == 1 && run(aid, b, r, 6).received == 1)
+                precondition((try? Data(contentsOf: bf)) == Data("Original".utf8))
+                let v3 = try newestFile(dirR), hidden = root.appendingPathComponent("abaHidden.tcf")
+                try fm.moveItem(at: v3, to: hidden)
+                let w = run(aid, b, r, 7)
+                precondition(w.waiting == 1 && w.received == 0 && (try? Data(contentsOf: bf)) == Data("Original".utf8))
+                try fm.moveItem(at: hidden, to: v3)
+            }
+            // Removed, then put back with the same content; the folder lags: not removed again.
+            do {
+                let (aid, a, b, r, af, bf) = try pair("back")
+                let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
+                try Data("Doc".utf8).write(to: af)
+                precondition(run(aid, a, r, 1).sent == 1 && run(aid, b, r, 2).received == 1)
+                try fm.removeItem(at: af)
+                try AttachmentSync.recordRemoval(local: a, remote: r, key: attKey, entryID: aid, name: "doc.md")
+                precondition(run(aid, a, r, 3).removed == 1 && run(aid, b, r, 4).removed == 1 && !fm.fileExists(atPath: bf.path))
+                try Data("Doc".utf8).write(to: af)
+                precondition(run(aid, a, r, 5).sent == 1 && run(aid, b, r, 6).received == 1 && fm.fileExists(atPath: bf.path))
+                let back = try newestFile(dirR), hidden = root.appendingPathComponent("backHidden.tcf")
+                try fm.moveItem(at: back, to: hidden)
+                let w = run(aid, b, r, 7)
+                precondition(w.waiting == 1 && w.removed == 0 && fm.fileExists(atPath: bf.path))
+                try fm.moveItem(at: hidden, to: back)
+            }
+            // Removed while the folder does not show the document: the removal waits, then is sent.
+            do {
+                let (aid, a, b, r, af, bf) = try pair("late")
+                let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
+                try Data("Doc".utf8).write(to: af)
+                precondition(run(aid, a, r, 1).sent == 1 && run(aid, b, r, 2).received == 1)
+                let away = root.appendingPathComponent("lateAway")
+                try fm.moveItem(at: dirR, to: away)
+                try fm.removeItem(at: af)
+                try AttachmentSync.recordRemoval(local: a, remote: r, key: attKey, entryID: aid, name: "doc.md")
+                let w = run(aid, a, r, 3)
+                precondition(w.waiting == 1 && w.removed == 0)
+                precondition(AttachmentSync.pendingRemovals(local: a, remote: r, key: attKey).count == 1)
+                try fm.moveItem(at: away, to: dirR)
+                precondition(run(aid, a, r, 4).removed == 1 && AttachmentSync.pendingRemovals(local: a, remote: r, key: attKey).isEmpty)
+                precondition(!fm.fileExists(atPath: af.path))
+                precondition(run(aid, b, r, 5).removed == 1 && !fm.fileExists(atPath: bf.path))
+            }
+        }
+        print("PASS revisions are unique: no rollback after A-B-A or after putting a document back; removals wait for the folder")
+        // 0.9.9: reconnecting record sync reads the folder first.
+        do {
+            let engine = SyncEngine.shared
+            let syncDir = root.appendingPathComponent("records/" + SyncEngine.folderName)
+            try fm.createDirectory(at: syncDir, withIntermediateDirectories: true)
+            let shared = Client(name: "Initial"), solo = Client(name: "Solo"), both = Client(name: "Both")
+            store.data.clients += [shared, solo, both]
+            engine.connect(to: syncDir)
+            precondition(engine.lastError == nil && engine.isEnabled)
+            engine.disconnect()
+            precondition(!engine.isEnabled)
+            // While apart: another device renames two clients; this Mac edits two (one of them the same).
+            func line(_ c: Client, _ name: String, _ dt: Double) -> String {
+                "{\"d\":\"other\",\"id\":\"\(c.id.uuidString.lowercased())\",\"k\":\"client\",\"t\":\(String(format: "%.3f", Date().timeIntervalSince1970 + dt)),\"rec\":{\"id\":\"\(c.id.uuidString)\",\"name\":\"\(name)\",\"notes\":\"\"}}\n"
+            }
+            try (line(shared, "Updated Remotely", 5) + line(both, "Both Remote", 5)).write(to: syncDir.appendingPathComponent("other.jsonl"), atomically: true, encoding: .utf8)
+            if let i = store.data.clients.firstIndex(where: { $0.id == solo.id }) { store.data.clients[i].name = "Solo Edited" }
+            if let i = store.data.clients.firstIndex(where: { $0.id == both.id }) { store.data.clients[i].name = "Both Local" }
+            engine.connect(to: syncDir)
+            precondition(engine.lastError == nil)
+            func name(_ c: Client) -> String? { store.data.clients.first { $0.id == c.id }?.name }
+            precondition(name(shared) == "Updated Remotely")      // not overwritten by the old local copy
+            precondition(name(solo) == "Solo Edited")              // a change made here while apart is kept
+            precondition(name(both) == "Both Remote" && engine.joinConflicts == 1)
+            let own = try String(contentsOf: syncDir.appendingPathComponent("\(engine.deviceID).jsonl"))
+            let sharedID = shared.id.uuidString.lowercased()
+            precondition(own.split(separator: "\n").filter { $0.contains(sharedID) }.count == 1)   // only the first push
+            precondition(own.contains("Solo Edited"))
+            engine.disconnect()
+        }
+        print("PASS reconnecting record sync never overwrites newer changes with old data")
         // Two sessions in the same minute are both imported; importing again skips both.
         let t0 = Date(timeIntervalSince1970: 1_765_000_020)
         let quick = [ImportRow(project: "Quick", task: "Calls", start: t0, end: t0.addingTimeInterval(10), note: "First"),

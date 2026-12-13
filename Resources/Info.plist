@@ -26,7 +26,5 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>TimeCraft reads your clients, projects and sessions from Tyme 2 when you choose Import from Tyme 2. It does not change anything in Tyme 2.</string>
 </dict>
 </plist>

@@ -57,9 +57,7 @@ A task can also have its own focus preset (Task editor › Focus preset). Starti
 
 ## Importing time (0.9.0)
 
-Time Entries › Import, or Settings › Data › Import. Choose a CSV file from TimeCraft, Tyme or any spreadsheet. TimeCraft guesses what each column holds; change any column with its menu. Pick how dates are written (day/month/year and so on). Years in the Buddhist era (2569) are converted. A session that ends before it starts is read as running past midnight. The preview shows what will be created. Clients, projects and tasks are matched by name; sessions already in TimeCraft (same task, start and end to the second) are skipped and listed in the preview, so importing the same file twice adds nothing. Turn off "Skip sessions already in TimeCraft" to import them anyway. A backup is saved before anything changes.
-
-Import from Tyme 2 reads straight from Tyme 2 when it is installed (macOS asks once for permission). It was written from Tyme 2's documented AppleScript terms and has not been tried against a real Tyme 2 yet; the CSV route is the tested one.
+Time Entries › Import, or Settings › Data › Import. Choose a CSV file from TimeCraft, a spreadsheet or another time tracker's export. TimeCraft guesses what each column holds; change any column with its menu. Pick how dates are written (day/month/year and so on). Years in the Buddhist era (2569) are converted. A session that ends before it starts is read as running past midnight. The preview shows what will be created. Clients, projects and tasks are matched by name; sessions already in TimeCraft (same task, start and end to the second) are skipped and listed in the preview, so importing the same file twice adds nothing. Turn off "Skip sessions already in TimeCraft" to import them anyway. A backup is saved before anything changes.
 
 ## Weekly and monthly review, PDF (0.9.3)
 

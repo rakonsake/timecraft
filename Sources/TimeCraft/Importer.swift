@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 // MARK: Rows to import
 
-/// One session to import, whatever the source (a CSV file or Tyme2).
+/// One session to import from a CSV file.
 struct ImportRow: Hashable {
     var client = ""
     var project = ""
@@ -183,7 +183,7 @@ enum ImportField: String, CaseIterable, Identifiable {
     case billable = "Billable"
     var id: String { rawValue }
 
-    /// Best guess from a column header (TimeCraft, Tyme and common English/Thai names).
+    /// Best guess from a column header (TimeCraft, other trackers' exports and common English/Thai names).
     static func guess(_ header: String) -> ImportField {
         let h = header.lowercased().trimmingCharacters(in: .whitespaces)
         func any(_ words: [String]) -> Bool { words.contains { h == $0 || ($0.count >= 5 && h.hasPrefix($0)) } }
@@ -334,7 +334,6 @@ struct ImportView: View {
     @State private var hasHeader = true
     @State private var order: DateOrder = .dmy
     @State private var message = ""
-    @State private var tyme2Running = false
     @State private var skipExisting = true
 
     private var parsed: ([ImportRow], [String]) {
@@ -344,13 +343,10 @@ struct ImportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Import time").readingFont(2, bold: true)
-            Text("From a CSV file (TimeCraft, Tyme or any spreadsheet), or straight from Tyme 2 if it is installed. Matching clients, projects and tasks are reused by name; sessions already in TimeCraft are skipped. A backup is saved first.")
+            Text("From a CSV file exported by TimeCraft, a spreadsheet or another time tracker. Matching clients, projects and tasks are reused by name; sessions already in TimeCraft are skipped. A backup is saved first.")
                 .readingFont(-1).foregroundStyle(.secondary)
             HStack {
                 Button("Choose CSV File…") { chooseFile() }
-                Button(tyme2Running ? "Reading Tyme 2…" : "Import from Tyme 2…") { importFromTyme2() }
-                    .disabled(tyme2Running || !Tyme2Reader.isInstalled)
-                    .help(Tyme2Reader.isInstalled ? "Reads clients, projects, tasks and sessions from Tyme 2. macOS asks once for permission." : "Tyme 2 is not installed")
                 if !fileName.isEmpty { Text(fileName).foregroundStyle(.secondary).lineLimit(1) }
             }
             if !table.isEmpty {
@@ -464,23 +460,6 @@ struct ImportView: View {
             message = "Imported \(plan.summary)."
         } catch {
             message = "Import failed: \(error.localizedDescription)"
-        }
-    }
-
-    private func importFromTyme2() {
-        tyme2Running = true
-        message = ""
-        Tyme2Reader.read { result in
-            tyme2Running = false
-            switch result {
-            case .success(let rows):
-                let plan = ImportEngine.plan(rows, into: store.data, skipExisting: skipExisting)
-                fileName = "Tyme 2: \(rows.count) sessions found"
-                runImport(rows)
-                if plan.entries.isEmpty { message = "Tyme 2 has \(rows.count) sessions; all are already in TimeCraft." }
-            case .failure(let error):
-                message = error.localizedDescription
-            }
         }
     }
 }

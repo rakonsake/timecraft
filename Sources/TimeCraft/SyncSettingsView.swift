@@ -34,6 +34,10 @@ struct SyncSettingsView: View {
                     if let err = sync.lastError {
                         Text(err).foregroundStyle(.red).readingFont(-2)
                     }
+                    if sync.joinConflicts > 0 {
+                        Text("\(sync.joinConflicts) records were changed both on this Mac and on another device while they were apart. The other device's newer version was kept; this Mac's version is in the backup made when you connected (Settings › Data).")
+                            .foregroundStyle(.orange).readingFont(-2)
+                    }
                     if let held = sync.heldDeletions {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("If you meant this (for example you deleted a big project, or restored an older backup), push the deletions. If not, restore a backup in the Data tab instead.")
