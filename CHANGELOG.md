@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.12 (2026-12-13)
+From the independent review of 0.9.11.
+
+- Attachments: a document synced before and unchanged since is no longer sent again while the sync folder shows none of its history. A Mac whose cloud service was still downloading could otherwise bring back a document removed on another Mac. Sync now reports that it is waiting. New or edited documents are still sent.
+- Attachments: a gap in pre-0.9.11 history is timed from when this Mac first sees it, not from the age of the versions, so old versions seen for the first time still wait. When the wait ends without the missing version, the newest version wins, and an older version is never brought back over a newer removal: it stays in the sync folder and is reported.
+- 1 new regression check covering both cases.
+
 ## 0.9.11 (2026-12-13)
 From the independent review of 0.9.10. Attachment sync now keeps each document's history, so the order in which a cloud service delivers files no longer matters.
 

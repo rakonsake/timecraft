@@ -572,6 +572,79 @@ import SwiftUI
             }
         }
         print("PASS versions arriving out of order, hidden removals and old versions without history never revive, roll back or split a document")
+        // 0.9.12: an empty-looking sync folder, and history gaps timed from when this Mac first sees them.
+        do {
+            func exch(_ aid: UUID, _ loc: URL, _ r: URL, _ t: Double) -> AttachmentSync.Result {
+                AttachmentSync.exchange(entries: [aid], local: loc, remote: r, key: attKey, now: Date(timeIntervalSince1970: t))
+            }
+            func text(_ f: URL) -> String? { (try? Data(contentsOf: f)).map { String(decoding: $0, as: UTF8.self) } }
+            func copies(_ loc: URL, _ aid: UUID) -> Int {
+                ((try? fm.contentsOfDirectory(atPath: SessionFiles.directory(loc, aid).path)) ?? []).filter { $0.contains("(conflict") }.count
+            }
+            // Empty replica: Mac A removes the document while Mac B's sync folder shows none of its history yet.
+            do {
+                let aid = UUID()
+                let a = root.appendingPathComponent("emptyA"), b = root.appendingPathComponent("emptyB"), r = root.appendingPathComponent("emptyRemote")
+                let af = SessionFiles.directory(a, aid).appendingPathComponent("doc.md"), bf = SessionFiles.directory(b, aid).appendingPathComponent("doc.md")
+                let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
+                try fm.createDirectory(at: af.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("Original".utf8).write(to: af)
+                precondition(exch(aid, a, r, 1).sent == 1 && exch(aid, b, r, 2).received == 1)
+                try fm.removeItem(at: af)
+                try AttachmentSync.recordRemoval(local: a, remote: r, key: attKey, entryID: aid, name: "doc.md")
+                precondition(exch(aid, a, r, 3).removed == 1)
+                let away = root.appendingPathComponent("emptyAway")
+                try fm.moveItem(at: dirR, to: away)
+                let w = exch(aid, b, r, 4)
+                precondition(w.sent == 0 && w.waiting == 1 && text(bf) == "Original")
+                precondition(!fm.fileExists(atPath: dirR.path) || ((try? fm.contentsOfDirectory(atPath: dirR.path)) ?? []).isEmpty)
+                if fm.fileExists(atPath: dirR.path) { try fm.removeItem(at: dirR) }
+                try fm.moveItem(at: away, to: dirR)
+                precondition(exch(aid, b, r, 5).removed == 1 && text(bf) == nil)
+                for t in 6...8 {
+                    let x = exch(aid, a, r, Double(t)), y = exch(aid, b, r, Double(t) + 0.5)
+                    precondition(x.sent + y.sent + x.received + y.received + x.restored + y.restored == 0)
+                }
+                precondition(text(af) == nil && text(bf) == nil)
+                // An edit made here while the folder looks empty is still sent.
+                let cid = UUID()
+                let cf = SessionFiles.directory(a, cid).appendingPathComponent("note.md")
+                try fm.createDirectory(at: cf.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("One".utf8).write(to: cf)
+                precondition(exch(cid, a, r, 9).sent == 1)
+                let cdir = r.appendingPathComponent(AttachmentSync.folderName + "/" + cid.uuidString)
+                try fm.moveItem(at: cdir, to: root.appendingPathComponent("emptyAway2"))
+                try Data("Two".utf8).write(to: cf)
+                precondition(exch(cid, a, r, 10).sent == 1)
+            }
+            // A gap in pre-0.9.11 history is timed from when this Mac first sees it, even for old versions,
+            // and once the wait is over an older version is not brought back over a newer removal.
+            do {
+                let aid = UUID()
+                let b = root.appendingPathComponent("gapB"), r = root.appendingPathComponent("gapRemote")
+                let bf = SessionFiles.directory(b, aid).appendingPathComponent("doc.md")
+                let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
+                try fm.createDirectory(at: dirR, withIntermediateDirectories: true)
+                let nameTag = AttachmentSync.opaqueName(aid, "doc.md", key: attKey)
+                let r1 = "r" + String(repeating: "4", count: 31), r2 = "r" + String(repeating: "5", count: 31), x3 = "x" + String(repeating: "6", count: 31)
+                try AttachmentSync.seal(.init(name: "doc.md", bytes: Data("Original".utf8)), entryID: aid, key: attKey)
+                    .write(to: dirR.appendingPathComponent("\(nameTag)-1000-\(r1)-none.tcf"))
+                precondition(exch(aid, b, r, 2).received == 1)
+                try AttachmentSync.seal(.init(name: "doc.md", bytes: Data(), deleted: true), entryID: aid, key: attKey)
+                    .write(to: dirR.appendingPathComponent("\(nameTag)-3000-\(x3)-\(r2).tcf"))
+                let day = 24.0 * 3600
+                let first = exch(aid, b, r, 10 * day)           // versions are days old, but the gap is new here
+                precondition(first.waiting == 1 && text(bf) == "Original")
+                precondition(exch(aid, b, r, 12 * day).waiting == 1 && text(bf) == "Original")
+                let late = exch(aid, b, r, 13.5 * day)
+                precondition(late.waiting == 0 && late.removed == 1 && late.conflicts == 0 && text(bf) == nil && copies(b, aid) == 0)
+                for t in 0..<3 {
+                    let x = exch(aid, b, r, 14 * day + Double(t))
+                    precondition(x.received + x.restored + x.sent == 0 && text(bf) == nil)
+                }
+            }
+        }
+        print("PASS an empty-looking sync folder never revives a removed document; history gaps wait from first sight and never revive a removal")
         // Two sessions in the same minute are both imported; importing again skips both.
         let t0 = Date(timeIntervalSince1970: 1_765_000_020)
         let quick = [ImportRow(project: "Quick", task: "Calls", start: t0, end: t0.addingTimeInterval(10), note: "First"),

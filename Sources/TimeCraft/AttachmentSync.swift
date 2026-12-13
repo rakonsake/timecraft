@@ -178,8 +178,11 @@ final class AttachmentSync: ObservableObject {
     //   (a cloud service still downloading, or a file hidden for a while) never brings it back.
     // - History survives missing or late files (0.9.11): every version carries its history, and each
     //   Mac keeps what it learned. Versions are compared by that history, not by which files happen to
-    //   be present. Two heads whose history has a gap are not merged until the gap is filled (or has
-    //   stayed for three days), so a late file never turns a plain edit into a conflict.
+    //   be present. Two heads whose history has a gap are not merged until the gap is filled (or this
+    //   Mac has seen it for three days; then the newest wins, and an older version is never brought
+    //   back over a newer removal), so a late file never turns a plain edit into a conflict.
+    // - A copy synced before and unchanged since is never sent again while the sync folder shows none
+    //   of the document's history (0.9.12): the folder may still be downloading a removal.
     // Each Mac remembers the version it last synced (attachment-sync-state.json next to data.json)
     // and the removals made in TimeCraft not yet sent there.
 
@@ -248,6 +251,8 @@ final class AttachmentSync: ObservableObject {
         /// Revision -> the revisions it replaces, learned from verified versions. It keeps a document's
         /// history known when files are missing from the sync folder or arrive out of order.
         var parents: [String: [String]] = [:]
+        /// When this Mac first saw a gap in a document's history (milliseconds), per "<session UUID>/<file name>".
+        var gapSince: [String: Int64] = [:]
 
         init(remote: String, keyID: String) { self.remote = remote; self.keyID = keyID }
         init(from decoder: Decoder) throws {
@@ -258,6 +263,7 @@ final class AttachmentSync: ObservableObject {
             hashes = try c.decodeIfPresent([String: String].self, forKey: .hashes) ?? [:]
             pendingRemovals = try c.decodeIfPresent([String].self, forKey: .pendingRemovals) ?? []
             parents = try c.decodeIfPresent([String: [String]].self, forKey: .parents) ?? [:]
+            gapSince = try c.decodeIfPresent([String: Int64].self, forKey: .gapSince) ?? [:]
         }
     }
 
@@ -543,16 +549,33 @@ final class AttachmentSync: ObservableObject {
                     var hs = heads()
                     // Two heads can mean two Macs changed the document, or that the versions in between have
                     // not arrived yet. Wait while a head's history has a gap, unless it has stayed for days.
-                    if hs.count > 1, let gap = hs.first(where: { hasGap($0.tag) }), stamp - gap.millis < gapPatience {
-                        wait("some earlier versions have not reached the sync folder yet, so nothing was merged.")
-                        continue
+                    // The wait is timed from when this Mac first saw the gap, not from the age of the versions.
+                    let gapped = hs.count > 1 && hs.contains { hasGap($0.tag) }
+                    if gapped {
+                        let since = state.gapSince[k] ?? stamp
+                        state.gapSince[k] = since
+                        if stamp - since < gapPatience {
+                            wait("some earlier versions have not reached the sync folder yet, so nothing was merged.")
+                            continue
+                        }
+                    } else {
+                        state.gapSince[k] = nil
                     }
-                    // Concurrent changes: keep every head, then record that they were merged.
+                    // Concurrent changes: keep every head, then record that they were merged. An edit wins over
+                    // a removal it may not have seen. When the order cannot be proven (a gap that never filled),
+                    // the newest version wins, and an older one is never brought back over a newer removal:
+                    // it stays in the sync folder and is reported.
                     if hs.count > 1 {
-                        let main = hs.first { !$0.isRemoval } ?? hs[0]
+                        let main = gapped ? hs[0] : (hs.first { !$0.isRemoval } ?? hs[0])
                         let mainContent = content(main)
                         for h in hs where h.tag != main.tag {
-                            if !h.isRemoval, let s = verify(h.tag), content(h) != mainContent { try keepConflictCopy(s.bytes) }
+                            if !h.isRemoval, let s = verify(h.tag), content(h) != mainContent {
+                                if main.isRemoval {
+                                    result.problems.append("\(name): an older version whose place in the history is unknown was left in the sync folder, not restored.")
+                                } else {
+                                    try keepConflictCopy(s.bytes)
+                                }
+                            }
                             var merged = verify(main.tag)!
                             merged.edges = nil
                             try upload(merged, rev: main.tag, parent: h.tag)
@@ -568,7 +591,13 @@ final class AttachmentSync: ObservableObject {
                     if let L {
                         if pending.contains(k) { handled.insert(k) }   // put back: no longer a removal
                         guard let R else {
-                            // Nothing (readable) in the sync folder yet: send this Mac's copy.
+                            // Nothing (readable) in the sync folder. A copy synced before and unchanged since is not
+                            // sent again: the folder may still be downloading a removal made on another Mac.
+                            if M != nil, !changedHere {
+                                wait("the sync folder does not show this document's history yet, so nothing was sent.")
+                                continue
+                            }
+                            // New here, or changed here: send this Mac's copy.
                             try upload(Sealed(name: name, bytes: localData[name]!), rev: newRevision(), parent: M ?? "none")
                             record(versions.last!.tag, L); result.sent += 1; continue
                         }
