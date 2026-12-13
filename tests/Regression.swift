@@ -455,6 +455,123 @@ import SwiftUI
             }
         }
         print("PASS history arriving in pieces never rolls back or removes a document, even when content repeats")
+        // 0.9.11: versions arriving out of order (V3 before V2), hidden removals, and older files without history.
+        do {
+            func setup(_ tag: String) throws -> (UUID, URL, URL, URL, URL, URL, URL) {
+                let aid = UUID()
+                let a = root.appendingPathComponent(tag + "A"), b = root.appendingPathComponent(tag + "B"), r = root.appendingPathComponent(tag + "Remote")
+                let af = SessionFiles.directory(a, aid).appendingPathComponent("doc.md"), bf = SessionFiles.directory(b, aid).appendingPathComponent("doc.md")
+                let dirR = r.appendingPathComponent(AttachmentSync.folderName + "/" + aid.uuidString)
+                try fm.createDirectory(at: af.deletingLastPathComponent(), withIntermediateDirectories: true)
+                return (aid, a, b, r, af, bf, dirR)
+            }
+            func exch(_ aid: UUID, _ loc: URL, _ r: URL, _ t: Double) -> AttachmentSync.Result {
+                AttachmentSync.exchange(entries: [aid], local: loc, remote: r, key: attKey, now: Date(timeIntervalSince1970: t))
+            }
+            func tcf(_ dir: URL) -> [URL] {
+                ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "tcf" }
+                    .sorted { Int64($0.lastPathComponent.split(separator: "-")[1])! < Int64($1.lastPathComponent.split(separator: "-")[1])! }
+            }
+            func conflictCopies(_ loc: URL, _ aid: UUID) -> Int {
+                ((try? fm.contentsOfDirectory(atPath: SessionFiles.directory(loc, aid).path)) ?? []).filter { $0.contains("(conflict") }.count
+            }
+            func text(_ f: URL) -> String? { (try? Data(contentsOf: f)).map { String(decoding: $0, as: UTF8.self) } }
+
+            // Case 1 and 3: V1 -> V2 -> V3 where V3 is a removal or an edit; Mac B (at V1) sees V1 and V3 before V2.
+            for removal in [true, false] {
+                let (aid, a, b, r, af, bf, dirR) = try setup(removal ? "ooRm" : "ooEdit")
+                try Data("Original".utf8).write(to: af)
+                precondition(exch(aid, a, r, 1).sent == 1 && exch(aid, b, r, 2).received == 1)
+                try Data("Edited".utf8).write(to: af)
+                precondition(exch(aid, a, r, 3).sent == 1)
+                if removal {
+                    try fm.removeItem(at: af)
+                    try AttachmentSync.recordRemoval(local: a, remote: r, key: attKey, entryID: aid, name: "doc.md")
+                    precondition(exch(aid, a, r, 4).removed == 1)
+                } else {
+                    try Data("Final".utf8).write(to: af)
+                    precondition(exch(aid, a, r, 4).sent == 1)
+                }
+                let files = tcf(dirR)
+                precondition(files.count == 3)
+                let park = root.appendingPathComponent((removal ? "ooRm" : "ooEdit") + "Park")
+                try fm.createDirectory(at: park, withIntermediateDirectories: true)
+                let v2 = park.appendingPathComponent(files[1].lastPathComponent)
+                try fm.moveItem(at: files[1], to: v2)
+                let early = exch(aid, b, r, 5)
+                precondition(early.conflicts == 0 && early.waiting == 0)
+                precondition(removal ? (early.removed == 1 && text(bf) == nil) : (early.received == 1 && text(bf) == "Final"))
+                try fm.moveItem(at: v2, to: files[1])
+                for t in 6...8 {
+                    let x = exch(aid, b, r, Double(t)), y = exch(aid, a, r, Double(t) + 0.5)
+                    precondition(x.conflicts == 0 && y.conflicts == 0 && x.received + x.restored + y.received + y.restored == 0)
+                }
+                precondition(text(af) == (removal ? nil : "Final") && text(bf) == (removal ? nil : "Final"))
+                precondition(conflictCopies(a, aid) == 0 && conflictCopies(b, aid) == 0)
+            }
+
+            // Case 2: after both Macs removed the document, the sync folder hides the removal for a while.
+            do {
+                let (aid, a, b, r, af, bf, dirR) = try setup("hideRm")
+                try Data("Original".utf8).write(to: af)
+                precondition(exch(aid, a, r, 1).sent == 1 && exch(aid, b, r, 2).received == 1)
+                try Data("Edited".utf8).write(to: af)
+                precondition(exch(aid, a, r, 3).sent == 1 && exch(aid, b, r, 4).received == 1)
+                try fm.removeItem(at: af)
+                try AttachmentSync.recordRemoval(local: a, remote: r, key: attKey, entryID: aid, name: "doc.md")
+                precondition(exch(aid, a, r, 5).removed == 1 && exch(aid, b, r, 6).removed == 1)
+                let removalFile = tcf(dirR).last!
+                let hidden = root.appendingPathComponent("hideRmPark-" + removalFile.lastPathComponent)
+                try fm.moveItem(at: removalFile, to: hidden)
+                for (loc, t) in [(a, 7.0), (b, 8.0)] {
+                    let x = exch(aid, loc, r, t)
+                    precondition(x.received == 0 && x.restored == 0 && x.waiting == 1)
+                }
+                precondition(text(af) == nil && text(bf) == nil)
+                try fm.moveItem(at: hidden, to: removalFile)
+                for (loc, t) in [(a, 9.0), (b, 10.0)] {
+                    let x = exch(aid, loc, r, t)
+                    precondition(x.received == 0 && x.restored == 0 && x.waiting == 0 && x.removed == 0)
+                }
+                precondition(text(af) == nil && text(bf) == nil)
+                // Putting it back afterwards still works, and reaches the other Mac.
+                try Data("Back".utf8).write(to: af)
+                precondition(exch(aid, a, r, 11).sent == 1 && exch(aid, b, r, 12).received == 1 && text(bf) == "Back")
+            }
+
+            // Versions written before 0.9.11 carry no history: wait for the missing one instead of making a conflict copy.
+            do {
+                let (aid, _, b, r, _, bf, dirR) = try setup("legacy")
+                let nameTag = AttachmentSync.opaqueName(aid, "doc.md", key: attKey)
+                try fm.createDirectory(at: dirR, withIntermediateDirectories: true)
+                func put(_ ms: Int64, _ rev: String, _ parent: String, _ body: String) throws -> URL {
+                    let u = dirR.appendingPathComponent("\(nameTag)-\(ms)-\(rev)-\(parent).tcf")
+                    try AttachmentSync.seal(.init(name: "doc.md", bytes: Data(body.utf8)), entryID: aid, key: attKey).write(to: u)
+                    return u
+                }
+                let r1 = "r" + String(repeating: "1", count: 31), r2 = "r" + String(repeating: "2", count: 31), r3 = "r" + String(repeating: "3", count: 31)
+                _ = try put(1000, r1, "none", "Original")
+                precondition(exch(aid, b, r, 2).received == 1)
+                _ = try put(3000, r3, r2, "Final")
+                let w = exch(aid, b, r, 4)
+                precondition(w.waiting == 1 && w.conflicts == 0 && text(bf) == "Original" && conflictCopies(b, aid) == 0)
+                let v2 = try put(2000, r2, r1, "Edited")
+                let g = exch(aid, b, r, 5)
+                precondition(g.received == 1 && g.conflicts == 0 && text(bf) == "Final")
+                _ = v2
+                // A gap that never fills does not block the document for ever.
+                let (aid2, _, b2, r2Root, _, bf2, dirR2) = try setup("legacyLost")
+                let tag2 = AttachmentSync.opaqueName(aid2, "doc.md", key: attKey)
+                try fm.createDirectory(at: dirR2, withIntermediateDirectories: true)
+                try AttachmentSync.seal(.init(name: "doc.md", bytes: Data("Original".utf8)), entryID: aid2, key: attKey).write(to: dirR2.appendingPathComponent("\(tag2)-1000-\(r1)-none.tcf"))
+                precondition(exch(aid2, b2, r2Root, 2).received == 1)
+                try AttachmentSync.seal(.init(name: "doc.md", bytes: Data("Final".utf8)), entryID: aid2, key: attKey).write(to: dirR2.appendingPathComponent("\(tag2)-3000-\(r3)-\(r2).tcf"))
+                precondition(exch(aid2, b2, r2Root, 4).waiting == 1)
+                let late = exch(aid2, b2, r2Root, 4 * 24 * 3600)
+                precondition(late.waiting == 0 && text(bf2) == "Final")
+            }
+        }
+        print("PASS versions arriving out of order, hidden removals and old versions without history never revive, roll back or split a document")
         // Two sessions in the same minute are both imported; importing again skips both.
         let t0 = Date(timeIntervalSince1970: 1_765_000_020)
         let quick = [ImportRow(project: "Quick", task: "Calls", start: t0, end: t0.addingTimeInterval(10), note: "First"),

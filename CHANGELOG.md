@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.11 (2026-12-13)
+From the independent review of 0.9.10. Attachment sync now keeps each document's history, so the order in which a cloud service delivers files no longer matters.
+
+- Every encrypted version carries its history (the revisions it replaces, nearest first), and each Mac remembers the history it has verified. A version that arrives before the ones in between (V1 and V3 before V2) is placed correctly: a removal is applied instead of being mistaken for a concurrent edit that brought the document back on both Macs, and a plain edit no longer leaves a "(conflict …)" copy. Older Macs ignore the extra history and keep working.
+- A document removed on another Mac is remembered as removed. If the sync folder hides that removal for a while, the older version is not brought back; the sync reports that it is waiting.
+- Versions written before 0.9.11 carry no history. When two of them look concurrent because one in between is missing, nothing is merged until it arrives, or until three days have passed.
+- 1 new regression check covering these cases.
+
 ## 0.9.10 (2026-12-13)
 From the independent review of 0.9.9.
 
