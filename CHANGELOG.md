@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.7 (2026-12-13)
+Fixes from the independent review of 0.9.6. All four sync scenarios from the review were reproduced first and are now regression checks.
+
+- Attachment removals: only a document moved to the Trash in TimeCraft is removed on the other Macs (a list of pending removals is kept next to data.json). A document that is unreadable is left alone and reported; one that is missing, even a whole attachments folder, is restored from the sync folder. The 0.9.6 "more than 10 at once" rule is no longer needed and is gone.
+- Every version and removal in the sync folder is decrypted and checked (AES-GCM, session, file name, content tag) before it is used. A damaged or unrecognised file is ignored and reported.
+- Offline edits on two Macs: each version now names the version it replaces. Two versions replacing the same one are both kept: the newest under the file's name, the other as "name (conflict xxxxxx).ext", named the same on every Mac. File names in the sync folder gain a fourth part (the parent); 0.9.6 names are still read.
+- Review/PDF: turning off Non-billable now counts as a filter for focus figures; Clear resets it.
+- Packaging: the DMG is made with hdiutil create from a copy without extended attributes (makehybrid had added Finder info to every file), build.sh clears extended attributes before signing, and package-dmg.sh now checks the signature inside the image and after copying the app out.
+
 ## 0.9.6 (2026-12-13)
 Fixes from the independent review of 0.9.5.
 

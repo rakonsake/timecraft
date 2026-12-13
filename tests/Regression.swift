@@ -163,21 +163,23 @@ import SwiftUI
         precondition(sync(root).sent == 1)
         let r7 = sync(peerRoot)
         precondition(r7.conflicts == 1)
-        let peerCopy = SessionFiles.directory(peerRoot, e.id).appendingPathComponent("example (other Mac).md")
+        let copyName = AttachmentSync.conflictName("example.md", tag: AttachmentSync.versionTag(e.id, "example.md", content: Data("A".utf8), key: attKey))
+        let peerCopy = SessionFiles.directory(peerRoot, e.id).appendingPathComponent(copyName)
         precondition((try? Data(contentsOf: peerCopy)) == Data("A".utf8) && (try? Data(contentsOf: theirs)) == Data("B".utf8))
         _ = sync(root); _ = sync(peerRoot); _ = sync(root)
-        let rootCopy = SessionFiles.directory(root, e.id).appendingPathComponent("example (other Mac).md")
+        let rootCopy = SessionFiles.directory(root, e.id).appendingPathComponent(copyName)
         precondition((try? Data(contentsOf: mine)) == Data("B".utf8) && (try? Data(contentsOf: rootCopy)) == Data("A".utf8))
         print("PASS conflicting edits keep both copies")
-        // A removed document is removed on the other Macs and does not come back.
+        // A document moved to the Trash in TimeCraft is removed on the other Macs and does not come back.
         try fm.removeItem(at: theirs)
-        precondition(sync(peerRoot).removed == 1)
+        try AttachmentSync.recordRemoval(local: peerRoot, entryID: e.id, name: "example.md")
+        precondition(sync(peerRoot).removed == 1 && AttachmentSync.pendingRemovals(peerRoot).isEmpty)
         precondition(sync(root).removed == 1 && !fm.fileExists(atPath: mine.path))
         let r11 = sync(peerRoot)
-        precondition(r11.received == 0 && !fm.fileExists(atPath: theirs.path))
-        precondition(!fm.fileExists(atPath: SessionFiles.directory(freshRoot, e.id).appendingPathComponent("example.md").path) || sync(freshRoot).removed == 1)
-        precondition(!fm.fileExists(atPath: SessionFiles.directory(freshRoot, e.id).appendingPathComponent("example.md").path))
-        // Most documents vanishing at once is not spread to other Macs.
+        precondition(r11.received == 0 && r11.restored == 0 && !fm.fileExists(atPath: theirs.path))
+        let freshFile = SessionFiles.directory(freshRoot, e.id).appendingPathComponent("example.md")
+        precondition(sync(freshRoot).removed == 1 && !fm.fileExists(atPath: freshFile.path))
+        // A whole attachments folder going missing is restored, not spread as removals.
         let bulkID = UUID()
         let bulk = root.appendingPathComponent("peer5")
         let bulkDir = SessionFiles.directory(bulk, bulkID)
@@ -186,9 +188,72 @@ import SwiftUI
         precondition(sync(bulk, [bulkID]).sent == 12)
         try fm.removeItem(at: bulkDir)
         let mass = sync(bulk, [bulkID])
-        precondition(mass.removed == 0 && !mass.problems.isEmpty)
+        precondition(mass.removed == 0 && mass.restored == 12)
         precondition(sync(root.appendingPathComponent("peer6"), [bulkID]).received == 12)
-        print("PASS removal syncs, does not come back, and a mass removal is held")
+        print("PASS removal in TimeCraft syncs and does not come back; a missing folder is restored")
+        // ChatGPT's four 0.9.6 review scenarios, as checks.
+        for scenario in ["unreadable", "damagedMarker", "offline", "missingDirectory"] {
+            let aid = UUID()
+            let a = root.appendingPathComponent(scenario + "A"), b = root.appendingPathComponent(scenario + "B")
+            let ra = root.appendingPathComponent(scenario + "remoteA"), rb = root.appendingPathComponent(scenario + "remoteB")
+            let adir = SessionFiles.directory(a, aid), bdir = SessionFiles.directory(b, aid)
+            let af = adir.appendingPathComponent("demo.md"), bf = bdir.appendingPathComponent("demo.md")
+            try fm.createDirectory(at: adir, withIntermediateDirectories: true)
+            try Data("initial".utf8).write(to: af)
+            func run(_ loc: URL, _ cloud: URL, _ t: Double) -> AttachmentSync.Result {
+                AttachmentSync.exchange(entries: [aid], local: loc, remote: cloud, key: attKey, now: Date(timeIntervalSince1970: t))
+            }
+            precondition(run(a, ra, 1).sent == 1)
+            let offline = scenario == "offline"
+            if offline { try fm.copyItem(at: ra, to: rb) }
+            precondition(run(b, offline ? rb : ra, 2).received == 1)
+            let sub = AttachmentSync.folderName + "/" + aid.uuidString
+            let ca = ra.appendingPathComponent(sub), cb = rb.appendingPathComponent(sub)
+            switch scenario {
+            case "offline":
+                try Data("edit A".utf8).write(to: af)
+                try Data("edit B".utf8).write(to: bf)
+                precondition(run(a, ra, 3).sent == 1 && run(b, rb, 4).sent == 1)
+                for (src, dst) in [(ca, cb), (cb, ca)] {
+                    for item in try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil) {
+                        let to = dst.appendingPathComponent(item.lastPathComponent)
+                        if !fm.fileExists(atPath: to.path) { try fm.copyItem(at: item, to: to) }
+                    }
+                }
+                let ar = run(a, ra, 5), br = run(b, rb, 6)
+                precondition(ar.conflicts == 1 && br.conflicts == 1)
+                let copy = AttachmentSync.conflictName("demo.md", tag: AttachmentSync.versionTag(aid, "demo.md", content: Data("edit A".utf8), key: attKey))
+                for d in [adir, bdir] {
+                    precondition((try? Data(contentsOf: d.appendingPathComponent("demo.md"))) == Data("edit B".utf8))
+                    precondition((try? Data(contentsOf: d.appendingPathComponent(copy))) == Data("edit A".utf8))
+                }
+                // Once merged, a further pass changes nothing on the main file.
+                precondition(run(a, ra, 7).conflicts == 0)
+            case "unreadable":
+                try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: af.path)
+                let ar = run(a, ra, 3)
+                try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: af.path)
+                precondition(ar.removed == 0 && !ar.problems.isEmpty)
+                let br = run(b, ra, 4)
+                precondition(br.removed == 0 && fm.fileExists(atPath: bf.path))
+            case "missingDirectory":
+                try fm.removeItem(at: adir)
+                let ar = run(a, ra, 3)
+                precondition(ar.removed == 0 && ar.restored == 1 && fm.fileExists(atPath: af.path))
+                precondition(run(b, ra, 4).removed == 0 && fm.fileExists(atPath: bf.path))
+            default:   // damagedMarker
+                try fm.removeItem(at: af)
+                try AttachmentSync.recordRemoval(local: a, entryID: aid, name: "demo.md")
+                precondition(run(a, ra, 3).removed == 1)
+                let marker = try fm.contentsOfDirectory(at: ca, includingPropertiesForKeys: nil).first {
+                    $0.deletingPathExtension().lastPathComponent.split(separator: "-")[2].hasPrefix("x")
+                }!
+                try Data().write(to: marker)
+                let br = run(b, ra, 4)
+                precondition(br.removed == 0 && !br.problems.isEmpty && fm.fileExists(atPath: bf.path))
+            }
+        }
+        print("PASS unreadable, missing, damaged removal and offline edits never lose a document")
         // Two sessions in the same minute are both imported; importing again skips both.
         let t0 = Date(timeIntervalSince1970: 1_765_000_020)
         let quick = [ImportRow(project: "Quick", task: "Calls", start: t0, end: t0.addingTimeInterval(10), note: "First"),
@@ -208,7 +273,9 @@ import SwiftUI
         let scoped = FocusStats(store: store, interval: nil, onlyEntries: [inScope.id])
         let all = FocusStats(store: store, interval: nil)
         precondition(scoped.started == 1 && scoped.completed == 1 && all.started >= 2)
-        print("PASS focus figures follow the report filter")
+        var nb = EntryFilter(); nb.includeNonBillable = false
+        precondition(nb.isNarrowed && !EntryFilter().isNarrowed)
+        print("PASS focus figures follow the report filter, including Non-billable")
         let stats = FocusStats(store: store, interval: nil)
         precondition(stats.started >= 0 && stats.completionRate >= 0)
         let pdf = MainActor.assumeIsolated {

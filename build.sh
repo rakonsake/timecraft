@@ -35,6 +35,8 @@ echo "$BUILD" > "$BUILD_FILE"
 echo "Version $VERSION (build $BUILD)"
 if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$APP/Contents/Resources/"; fi
 
+# No Finder info or other extended attributes inside the bundle: strict signature checks reject them.
+xattr -cr "$APP"
 # Ad-hoc signature so macOS will run it locally.
 codesign --force --deep --sign - "$APP"
 echo "Built $APP"

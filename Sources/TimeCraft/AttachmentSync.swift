@@ -10,7 +10,7 @@ import Combine
 ///     <sync folder>/Encrypted Attachments/<session UUID>/<opaque name>.tcf
 /// The file name is a keyed hash, so neither names nor contents are readable in the cloud.
 /// Every Mac uses the same passphrase; each keeps it in its own Keychain.
-/// Edits and removals sync; see "MARK: Files" for how versions and conflicts are kept.
+/// Edits and removals sync; see "MARK: Files" for the rules that keep documents safe.
 final class AttachmentSync: ObservableObject {
     static let shared = AttachmentSync()
 
@@ -155,13 +155,24 @@ final class AttachmentSync: ObservableObject {
     // MARK: Files
     //
     // Each document is kept in the sync folder as a series of encrypted versions:
-    //     <name tag>-<milliseconds>-<version tag>.tcf      a version of the document
-    //     <name tag>-<milliseconds>-deleted.tcf            the document was removed
-    // The name tag is a keyed hash of the session and file name; the version tag is a keyed hash
-    // of the content. The newest file in a series wins. Each Mac remembers which version it last
-    // synced (attachment-sync-state.json next to data.json), which tells a local edit or removal
-    // apart from a change made on another Mac. When both sides changed, both copies are kept.
-    // Older versions stay in the sync folder.
+    //     <name tag>-<milliseconds>-<tag>-<parent>.tcf
+    // The name tag is a keyed hash of the session and file name. The tag is a keyed hash of the
+    // content, or "x" + random characters for a removal. The parent is the tag of the version this
+    // one replaces ("none" for the first). A version that no other version names as its parent is a
+    // head; two heads mean two Macs changed the document without seeing each other's change.
+    //
+    // Rules that keep documents safe:
+    // - Only a removal made in TimeCraft (Move to Trash in a session's files) is sent as a removal.
+    //   A document that is missing or unreadable on this Mac is never treated as removed: a missing
+    //   one is restored from the sync folder, an unreadable one is left alone and reported.
+    // - Every version is decrypted and checked (AES-GCM, session, file name, content tag) before it
+    //   is used. A damaged or forged file is ignored and reported.
+    // - Concurrent changes keep every version: the newest stays under the file's name, the others
+    //   become "name (conflict xxxxxx).ext", named the same on every Mac.
+    // - A document removed on another Mac goes to this Mac's Trash. Older versions stay in the
+    //   sync folder.
+    // Each Mac remembers the version it last synced (attachment-sync-state.json next to data.json)
+    // and the removals made in TimeCraft not yet sent (attachment-removals.json).
 
     static func opaqueName(_ entryID: UUID, _ fileName: String, key: SymmetricKey) -> String {
         tag(entryID.uuidString + "/" + fileName, key: key)
@@ -174,6 +185,10 @@ final class AttachmentSync: ObservableObject {
     private static func tag(_ text: String, key: SymmetricKey) -> String {
         let mac = HMAC<SHA256>.authenticationCode(for: Data(text.utf8), using: key)
         return Data(mac).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func removalTag() -> String {
+        "x" + (0..<31).map { _ in String("0123456789abcdef".randomElement()!) }.joined()
     }
 
     struct Sealed: Codable { let name: String; let bytes: Data; var deleted: Bool? = nil }
@@ -208,32 +223,61 @@ final class AttachmentSync: ObservableObject {
         do { try FileManager.default.moveItem(at: tmp, to: target) }
         catch { try? FileManager.default.removeItem(at: tmp); throw error }
     }
+
     static func stateURL(_ local: URL) -> URL { local.appendingPathComponent("attachment-sync-state.json") }
+    static func removalsURL(_ local: URL) -> URL { local.appendingPathComponent("attachment-removals.json") }
+
+    static func pendingRemovals(_ local: URL) -> Set<String> {
+        Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: removalsURL(local)))) ?? [])
+    }
+
+    private static func savePendingRemovals(_ keys: Set<String>, _ local: URL) throws {
+        try JSONEncoder().encode(keys.sorted()).write(to: removalsURL(local), options: .atomic)
+    }
+
+    /// Records that the person removed a document in TimeCraft, so the next sync removes it on the other Macs.
+    static func recordRemoval(local: URL, entryID: UUID, name: String) throws {
+        var keys = pendingRemovals(local)
+        keys.insert(entryID.uuidString + "/" + name)
+        try savePendingRemovals(keys, local)
+    }
+
+    /// Called by the session files window after Move to Trash.
+    func noteRemoval(entryID: UUID, name: String, local: URL) {
+        queue.async {
+            do { try Self.recordRemoval(local: local, entryID: entryID, name: name) }
+            catch { DispatchQueue.main.async { self.status = "Could not record the removal of \(name): \(error.localizedDescription)" } }
+        }
+    }
 
     struct Version {
         let url: URL
         let millis: Int64
-        let tag: String          // version tag, or "deleted"
-        var isDeleted: Bool { tag == "deleted" }
+        let tag: String          // content tag, or "x…" for a removal
+        let parent: String       // tag this version replaces, or "none"
+        var isRemoval: Bool { tag.hasPrefix("x") || tag == "deleted" }
     }
 
     struct Result {
-        var sent = 0, received = 0, removed = 0, conflicts = 0
+        var sent = 0, received = 0, removed = 0, restored = 0, conflicts = 0
         var problems: [String] = []
         var summary: String {
             var parts = ["sent \(sent)", "received \(received)"]
             if removed > 0 { parts.append("removed \(removed)") }
-            if conflicts > 0 { parts.append("\(conflicts) kept as both copies") }
+            if restored > 0 { parts.append("restored \(restored) missing") }
+            if conflicts > 0 { parts.append("\(conflicts) kept as conflict copies") }
             return parts.joined(separator: ", ")
         }
     }
 
-    /// Stop rather than spread a mass removal: when most synced documents vanished from this Mac
-    /// at once (for example the attachments folder went missing), nothing is removed elsewhere.
-    static let massRemovalLimit = 10
-
     /// How a document removed on another Mac leaves this one: to the Trash, so it can be put back.
     static var removeFile: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
+    /// "Notes.md" + tag -> "Notes (conflict 3fa2c1).md": the same on every Mac.
+    static func conflictName(_ name: String, tag: String) -> String {
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        return base + " (conflict \(tag.prefix(6)))" + (ext.isEmpty ? "" : "." + ext)
+    }
 
     /// One pass both ways.
     static func exchange(entries: [UUID], local: URL, remote: URL, key: SymmetricKey, now: Date = Date()) -> Result {
@@ -243,116 +287,176 @@ final class AttachmentSync: ObservableObject {
         var state = (try? JSONDecoder().decode(State.self, from: Data(contentsOf: stateURL(local))))
             .flatMap { $0.remote == remote.standardizedFileURL.path && $0.keyID == keyID ? $0 : nil }
             ?? State(remote: remote.standardizedFileURL.path, keyID: keyID)
+        let pending = pendingRemovals(local)
+        var handled = Set<String>()           // pending removals that are done
         var stamp = Int64(now.timeIntervalSince1970 * 1000)
-        func nextStamp() -> Int64 { stamp += 1; return stamp }
-
-        struct Removal { let id: UUID; let name: String; let remoteDir: URL; let nameTag: String; let after: Int64 }
-        var removals: [Removal] = []
 
         for id in entries {
             let remoteDir = remote.appendingPathComponent(folderName).appendingPathComponent(id.uuidString)
             let prefix = id.uuidString + "/"
-            // This Mac's documents and their version tags.
+            let dir = SessionFiles.directory(local, id)
+
+            // This Mac's documents: readable ones with their tags, and unreadable ones to leave alone.
             let localFiles: [URL]
             do { localFiles = try SessionFiles.list(local, id).filter { !$0.hasDirectoryPath } }
             catch { result.problems.append("Session files could not be read (\(error.localizedDescription))."); continue }
-            var localData = [String: Data]()
+            var localData = [String: Data](), localVer = [String: String](), unreadable = Set<String>()
             for f in localFiles {
-                do { localData[f.lastPathComponent] = try Data(contentsOf: f) }
-                catch { result.problems.append("\(f.lastPathComponent): \(error.localizedDescription)") }
+                let name = f.lastPathComponent
+                if let data = try? Data(contentsOf: f) {
+                    localData[name] = data
+                    localVer[name] = versionTag(id, name, content: data, key: key)
+                } else {
+                    unreadable.insert(name)
+                    result.problems.append("\(name) could not be read on this Mac, so it was left as it is.")
+                }
             }
-            var localVer = [String: String]()
-            for (name, data) in localData { localVer[name] = versionTag(id, name, content: data, key: key) }
+
             // The sync folder's versions, grouped by name tag.
             var groups = [String: [Version]]()
             if let items = try? fm.contentsOfDirectory(at: remoteDir, includingPropertiesForKeys: nil) {
                 for u in items where u.pathExtension == "tcf" {
-                    let parts = u.deletingPathExtension().lastPathComponent.split(separator: "-")
-                    guard parts.count == 3, let ms = Int64(parts[1]) else { continue }
-                    groups[String(parts[0]), default: []].append(Version(url: u, millis: ms, tag: String(parts[2])))
+                    let parts = u.deletingPathExtension().lastPathComponent.split(separator: "-").map(String.init)
+                    guard parts.count == 3 || parts.count == 4, let ms = Int64(parts[1]) else { continue }
+                    groups[parts[0], default: []].append(Version(url: u, millis: ms, tag: parts[2], parent: parts.count == 4 ? parts[3] : "none"))
                 }
             }
-            func newest(_ nameTag: String) -> Version? {
-                groups[nameTag]?.max { ($0.millis, $0.tag) < ($1.millis, $1.tag) }
-            }
+
             // Every file name this pass has to consider.
-            var names = Set(localData.keys)
+            var names = Set(localData.keys).union(unreadable)
             for k in state.files.keys where k.hasPrefix(prefix) { names.insert(String(k.dropFirst(prefix.count))) }
-            let known = Dictionary(names.map { (opaqueName(id, $0, key: key), $0) }, uniquingKeysWith: { a, _ in a })
-            for (nameTag, _) in groups where known[nameTag] == nil {
-                guard let v = newest(nameTag), !v.isDeleted else { continue }
-                do { names.insert(try open(Data(contentsOf: v.url), entryID: id, key: key).name) }
-                catch { result.problems.append("A file from another Mac could not be opened (\(error.localizedDescription)).") }
+            for k in pending where k.hasPrefix(prefix) { names.insert(String(k.dropFirst(prefix.count))) }
+            let known = Set(names.map { opaqueName(id, $0, key: key) })
+            for (nameTag, versions) in groups where !known.contains(nameTag) {
+                // A document new to this Mac: its name is inside any valid version.
+                var found = false
+                for v in versions.sorted(by: { $0.millis > $1.millis }) {
+                    if let s = try? open(Data(contentsOf: v.url), entryID: id, key: key), opaqueName(id, s.name, key: key) == nameTag {
+                        names.insert(s.name); found = true; break
+                    }
+                }
+                if !found { result.problems.append("A file in the sync folder could not be opened (another passphrase, or damaged).") }
             }
 
-            func upload(_ name: String, _ data: Data, _ ver: String) throws {
-                try fm.createDirectory(at: remoteDir, withIntermediateDirectories: true)
-                let nameTag = opaqueName(id, name, key: key)
-                stamp = max(stamp, groups[nameTag]?.map(\.millis).max() ?? 0)   // always newer than what is there
-                let target = remoteDir.appendingPathComponent("\(nameTag)-\(nextStamp())-\(ver).tcf")
-                try writeNew(seal(Sealed(name: name, bytes: data), entryID: id, key: key), to: target)
-            }
-            func download(_ v: Version, as name: String) throws -> Data {
-                let sealed = try open(Data(contentsOf: v.url), entryID: id, key: key)
-                guard sealed.name == name || sealed.deleted == true else { throw SyncError(errorDescription: "Unexpected file in the sync folder.") }
-                return sealed.bytes
-            }
             func valid(_ name: String) -> Bool {
                 !name.hasPrefix(".") && !name.contains("/") && SessionFiles.extensions.contains((name as NSString).pathExtension.lowercased())
             }
-            let dir = SessionFiles.directory(local, id)
 
-            for name in names.sorted() where valid(name) {
+            for name in names.sorted() where valid(name) && !unreadable.contains(name) {
                 let k = prefix + name
-                let L = localVer[name], M = state.files[k]
-                let R = newest(opaqueName(id, name, key: key))
+                let nameTag = opaqueName(id, name, key: key)
+                var versions = groups[nameTag] ?? []
+                var checked = [String: Sealed]()   // tag -> verified content
+
+                /// Decrypts and checks the newest file with this tag; nil when none passes.
+                func verify(_ t: String) -> Sealed? {
+                    if let s = checked[t] { return s }
+                    for v in versions.filter({ $0.tag == t }).sorted(by: { $0.millis > $1.millis }) {
+                        guard let s = try? open(Data(contentsOf: v.url), entryID: id, key: key), s.name == name else { continue }
+                        let ok = v.isRemoval ? s.deleted == true : (s.deleted != true && versionTag(id, name, content: s.bytes, key: key) == t)
+                        if ok { checked[t] = s; return s }
+                    }
+                    return nil
+                }
+                /// Heads: valid versions that no valid version replaces, newest first.
+                func heads() -> [Version] {
+                    while true {
+                        let parents = Set(versions.map(\.parent))
+                        var newestByTag = [String: Version]()
+                        for v in versions where !parents.contains(v.tag) {
+                            if let o = newestByTag[v.tag], o.millis >= v.millis { continue }
+                            newestByTag[v.tag] = v
+                        }
+                        var hs = Array(newestByTag.values).sorted { ($0.millis, $0.tag) > ($1.millis, $1.tag) }
+                        if hs.isEmpty, let newest = versions.max(by: { $0.millis < $1.millis }) { hs = [newest] }   // a loop: take the newest
+                        if let bad = hs.first(where: { verify($0.tag) == nil }) {
+                            result.problems.append("A damaged or unrecognised file for \(name) in the sync folder was ignored.")
+                            versions.removeAll { $0.tag == bad.tag }
+                            continue
+                        }
+                        return hs
+                    }
+                }
+                func upload(_ sealed: Sealed, tag t: String, parent: String) throws {
+                    try fm.createDirectory(at: remoteDir, withIntermediateDirectories: true)
+                    stamp = max(stamp, versions.map(\.millis).max() ?? 0) + 1    // always newer than what is there
+                    let target = remoteDir.appendingPathComponent("\(nameTag)-\(stamp)-\(t)-\(parent).tcf")
+                    try writeNew(seal(sealed, entryID: id, key: key), to: target)
+                    versions.append(Version(url: target, millis: stamp, tag: t, parent: parent))
+                    checked[t] = sealed
+                }
+                func writeLocal(_ bytes: Data, as fileName: String, replace: Bool) throws {
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let target = dir.appendingPathComponent(fileName)
+                    if replace { try bytes.write(to: target, options: .atomic) }
+                    else if !fm.fileExists(atPath: target.path) { try bytes.write(to: target, options: .withoutOverwriting) }
+                }
+
                 do {
+                    var hs = heads()
+                    // Concurrent changes: keep every head, then record that they were merged.
+                    if hs.count > 1 {
+                        let main = hs.first { !$0.isRemoval } ?? hs[0]
+                        for h in hs where h.tag != main.tag {
+                            if !h.isRemoval, let s = verify(h.tag) {
+                                try writeLocal(s.bytes, as: conflictName(name, tag: h.tag), replace: false)
+                                result.conflicts += 1
+                            }
+                            try upload(verify(main.tag)!, tag: main.tag, parent: h.tag)
+                        }
+                        hs = [main]
+                    }
+                    let R = hs.first
+                    let L = localVer[name], M = state.files[k]
+
                     if let L {
+                        if pending.contains(k) { handled.insert(k) }   // put back: no longer a removal
                         guard let R else {
-                            try upload(name, localData[name]!, L); state.files[k] = L; result.sent += 1; continue
+                            try upload(Sealed(name: name, bytes: localData[name]!), tag: L, parent: M ?? "none")
+                            state.files[k] = L; result.sent += 1; continue
                         }
                         if R.tag == L { state.files[k] = L; continue }
                         if L == M {
                             // Unchanged here, changed or removed on another Mac.
-                            let file = dir.appendingPathComponent(name)
-                            if R.isDeleted {
-                                try removeFile(file)
+                            if R.isRemoval {
+                                try removeFile(dir.appendingPathComponent(name))
                                 state.files[k] = nil; result.removed += 1
                             } else {
-                                let bytes = try download(R, as: name)
-                                try bytes.write(to: file, options: .atomic)
+                                try writeLocal(verify(R.tag)!.bytes, as: name, replace: true)
                                 state.files[k] = R.tag; result.received += 1
                             }
                         } else if M != nil && R.tag == M {
                             // Changed here only.
-                            try upload(name, localData[name]!, L); state.files[k] = L; result.sent += 1
+                            try upload(Sealed(name: name, bytes: localData[name]!), tag: L, parent: R.tag)
+                            state.files[k] = L; result.sent += 1
                         } else {
-                            // Changed on both sides (or never synced here): keep both.
-                            if !R.isDeleted {
-                                let bytes = try download(R, as: name)
-                                let copy = Self.conflictName(name, in: dir)
-                                try bytes.write(to: dir.appendingPathComponent(copy), options: .withoutOverwriting)
-                                result.received += 1
+                            // Changed here and elsewhere (or never synced here): keep both.
+                            if !R.isRemoval {
+                                try writeLocal(verify(R.tag)!.bytes, as: conflictName(name, tag: R.tag), replace: false)
+                                result.conflicts += 1
                             }
-                            try upload(name, localData[name]!, L); state.files[k] = L
-                            result.sent += 1; result.conflicts += 1
+                            try upload(Sealed(name: name, bytes: localData[name]!), tag: L, parent: R.tag)
+                            state.files[k] = L; result.sent += 1
                         }
-                    } else if let M {
-                        // Synced before and now gone from this Mac.
+                    } else if pending.contains(k) {
+                        // Removed in TimeCraft on this Mac.
+                        handled.insert(k)
                         guard let R else { state.files[k] = nil; continue }
-                        if R.isDeleted { state.files[k] = nil }
-                        else if R.tag == M { removals.append(Removal(id: id, name: name, remoteDir: remoteDir, nameTag: opaqueName(id, name, key: key), after: R.millis)) }
-                        else {
+                        if R.isRemoval { state.files[k] = nil }
+                        else if M == nil || R.tag == M {
+                            try upload(Sealed(name: name, bytes: Data(), deleted: true), tag: removalTag(), parent: R.tag)
+                            state.files[k] = nil; result.removed += 1
+                        } else {
                             // Edited on another Mac after it was removed here: the edit wins.
-                            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                            try download(R, as: name).write(to: dir.appendingPathComponent(name), options: .withoutOverwriting)
+                            try writeLocal(verify(R.tag)!.bytes, as: name, replace: false)
                             state.files[k] = R.tag; result.received += 1
                         }
-                    } else if let R, !R.isDeleted {
-                        // New on another Mac.
-                        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                        try download(R, as: name).write(to: dir.appendingPathComponent(name), options: .withoutOverwriting)
-                        state.files[k] = R.tag; result.received += 1
+                    } else if let R {
+                        if R.isRemoval { state.files[k] = nil; continue }
+                        // New on another Mac, or missing here without being removed in TimeCraft: fetch it.
+                        try writeLocal(verify(R.tag)!.bytes, as: name, replace: false)
+                        if M != nil { result.restored += 1 } else { result.received += 1 }
+                        state.files[k] = R.tag
                     }
                 } catch {
                     result.problems.append("\(name): \(error.localizedDescription)")
@@ -360,34 +464,14 @@ final class AttachmentSync: ObservableObject {
             }
         }
 
-        let syncedCount = state.files.count
-        if removals.count > massRemovalLimit && removals.count * 2 > syncedCount {
-            result.problems.append("\(removals.count) synced documents are missing on this Mac, so nothing was removed on your other Macs. If you meant to remove them, remove fewer at a time.")
-        } else {
-            for r in removals {
-                do {
-                    stamp = max(stamp, r.after)
-                    let target = r.remoteDir.appendingPathComponent("\(r.nameTag)-\(nextStamp())-deleted.tcf")
-                    try writeNew(seal(Sealed(name: r.name, bytes: Data(), deleted: true), entryID: r.id, key: key), to: target)
-                    state.files[r.id.uuidString + "/" + r.name] = nil
-                    result.removed += 1
-                } catch { result.problems.append("\(r.name): \(error.localizedDescription)") }
-            }
-        }
         do { try JSONEncoder().encode(state).write(to: stateURL(local), options: .atomic) }
         catch { result.problems.append("Sync state could not be saved (\(error.localizedDescription)).") }
-        return result
-    }
-
-    /// "Notes.md" -> "Notes (other Mac).md", numbered when that exists too.
-    static func conflictName(_ name: String, in dir: URL) -> String {
-        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-        var n = 1
-        while true {
-            let candidate = base + (n == 1 ? " (other Mac)" : " (other Mac \(n))") + (ext.isEmpty ? "" : "." + ext)
-            if !FileManager.default.fileExists(atPath: dir.appendingPathComponent(candidate).path) { return candidate }
-            n += 1
+        if !handled.isEmpty {
+            // Re-read so a removal recorded during this pass is kept.
+            do { try savePendingRemovals(pendingRemovals(local).subtracting(handled), local) }
+            catch { result.problems.append("Removal list could not be saved (\(error.localizedDescription)).") }
         }
+        return result
     }
 
     func syncNow() {
@@ -451,7 +535,7 @@ struct AttachmentSyncSettings: View {
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red).readingFont(-2) }
             if !engine.status.isEmpty { Text(engine.status).readingFont(-2).foregroundStyle(.secondary) }
-            Text("Documents are encrypted on this Mac before they reach the sync folder, file names included. An edited document replaces the older copy on your other Macs, and a removed one goes to their Trash; if both Macs changed it, both copies are kept. Earlier versions stay in the sync folder.")
+            Text("Documents are encrypted on this Mac before they reach the sync folder, file names included. An edited document replaces the older copy on your other Macs. A document you move to the Trash in TimeCraft goes to their Trash too; one that goes missing any other way is restored. If two Macs changed it, both versions are kept. Earlier versions stay in the sync folder.")
                 .readingFont(-2).foregroundStyle(.secondary)
         }
         .onAppear { engine.refreshForCurrentFolder() }

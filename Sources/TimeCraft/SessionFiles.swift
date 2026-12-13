@@ -68,7 +68,10 @@ struct SessionReview: View {
                     Spacer()
                     Button("Move to Trash") {
                         if confirm("Trash the attached copy?", url.lastPathComponent, button: "Move to Trash") {
-                            perform { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+                            perform {
+                                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                                AttachmentSync.shared.noteRemoval(entryID: id, name: url.lastPathComponent, local: store.folderURL)
+                            }
                         }
                     }
                 }.buttonStyle(.borderless)

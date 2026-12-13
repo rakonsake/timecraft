@@ -80,7 +80,7 @@ struct EntryFilter {
     var query = ""
     /// The Diary searches diary text too; other lists do not.
     var searchDiary = false
-    var isNarrowed: Bool { clientID != nil || projectID != nil || taskID != nil || tag != nil || !query.isEmpty || billing != .all }
+    var isNarrowed: Bool { clientID != nil || projectID != nil || taskID != nil || tag != nil || !query.isEmpty || billing != .all || !includeNonBillable }
 }
 
 extension Store {
@@ -186,7 +186,7 @@ struct FilterBar: View {
             if filter.isNarrowed {
                 Button("Clear") {
                     filter.clientID = nil; filter.projectID = nil; filter.taskID = nil
-                    filter.tag = nil; filter.query = ""; filter.billing = .all
+                    filter.tag = nil; filter.query = ""; filter.billing = .all; filter.includeNonBillable = true
                 }
                 .buttonStyle(.borderless)
                 .help("Clear all filters except the period")
