@@ -255,8 +255,8 @@ enum TeamRegression {
         // Contributors add tasks only when the team allows it, and never change existing ones.
         var byNok = TaskItem(projectID: project.id, name: "Site visit")
         byNok.createdAt = Date(timeIntervalSince1970: 0)
-        var renamed = task
-        renamed.name = "Renamed by Nok"
+        var renamedTask = task
+        renamedTask.name = "Renamed by Nok"
         var tasksOff = lines
         tasksOff.append(line(&nokDev, nokID, "task", lid(byNok.id), 710, byNok))
         precondition(TeamFold.fold(genesis: g, lines: tasksOff).tasks[byNok.id] == nil)
@@ -265,7 +265,7 @@ enum TeamRegression {
         var tasksOn = lines
         tasksOn.append(line(&owner, ownerID, "team", lid(g.teamID), 700, allow))
         tasksOn.append(line(&nokDev, nokID, "task", lid(byNok.id), 710, byNok))
-        tasksOn.append(line(&nokDev, nokID, "task", lid(task.id), 711, renamed))
+        tasksOn.append(line(&nokDev, nokID, "task", lid(task.id), 711, renamedTask))
         let viewerTask = TaskItem(projectID: project.id, name: "Viewer's task")
         tasksOn.append(line(&mintDev, mint.id, "task", lid(viewerTask.id), 712, viewerTask))
         let ta = TeamFold.fold(genesis: g, lines: tasksOn)
