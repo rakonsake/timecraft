@@ -74,6 +74,11 @@ jobs:
       - name: Publish self-contained app (x64)
         shell: pwsh
         run: dotnet publish windows/TimeCraft.Windows -c Release -r win-x64 -p:Platform=x64 -o "$env:RUNNER_TEMP/TimeCraft"
+      - name: Check resource index
+        shell: pwsh
+        run: |
+          Get-ChildItem (Join-Path $env:RUNNER_TEMP "TimeCraft") -Filter *.pri | ForEach-Object { "$($_.Name) $($_.Length)" }
+          if (-not (Test-Path (Join-Path $env:RUNNER_TEMP "TimeCraft/TimeCraft.pri")) -and -not (Test-Path (Join-Path $env:RUNNER_TEMP "TimeCraft/resources.pri"))) { Write-Host "No app .pri file"; exit 1 }
       - name: Smoke test (sample data in a temporary profile)
         shell: pwsh
         run: |
