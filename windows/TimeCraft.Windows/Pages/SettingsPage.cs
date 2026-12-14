@@ -14,7 +14,7 @@ public sealed class SettingsPage(MainWindow window) : PageBase
     readonly MainWindow window = window;
     string section = "General";
 
-    static readonly string[] Sections = ["General", "Windows", "Focus", "Sync", "Backups", "Data", "About"];
+    static readonly string[] Sections = ["General", "Windows", "Focus", "Sync", "Teams", "Backups", "Data", "About"];
 
     public override void Refresh()
     {
@@ -31,6 +31,7 @@ public sealed class SettingsPage(MainWindow window) : PageBase
             "Windows" => WindowsSection(),
             "Focus" => FocusSection(),
             "Sync" => SyncSection(),
+            "Teams" => TeamsSection(),
             "Backups" => BackupsSection(),
             "Data" => DataSection(),
             "About" => AboutSection(),
@@ -130,6 +131,42 @@ public sealed class SettingsPage(MainWindow window) : PageBase
                 Ui.Labeled("Notify me when an interval ends", Ui.Toggle(f.ShowNotifications, v => SetF(x => x.ShowNotifications = v))),
                 Ui.Text("A work interval records time on its task. When it ends, recording stops and a break begins.", 12, secondary: true, wrap: true))),
             Ui.Card(Ui.Col(Ui.Subheading("Presets"), presetList)));
+    }
+
+    FrameworkElement TeamsSection()
+    {
+        var col = Ui.Col();
+        col.Children.Add(Ui.Card(Ui.Col(
+            Ui.Text("A team shares a folder in OneDrive, Dropbox or Google Drive. Everyone logs time with TimeCraft, and each project says whether it is personal or belongs to a team. Your personal sync and data stay as they are.", wrap: true),
+            Ui.Row(Ui.Button("Create a Team…", async () => { await TeamDialogs.Create(); Refresh(); }, "", accent: true),
+                   Ui.Button("Join a Team…", async () => { await TeamDialogs.Join(); Refresh(); }, "")))));
+        foreach (var space in App.Teams.Spaces)
+        {
+            var s = space.Team;
+            var me = space.Me is { } m && s is not null && s.Members.TryGetValue(m, out var mm) ? $"{mm.Name} · {TeamDialogs.Label(mm.Level)}" : space.WasRefused ? "Not approved" : "Waiting for approval";
+            var card = Ui.Col(
+                Ui.Subheading(space.Name),
+                Ui.Labeled("Folder", Ui.Text(space.FolderPath, wrap: true)),
+                Ui.Labeled("You", Ui.Text(me)),
+                Ui.Labeled("This PC's code", Ui.Text(space.MyCode, bold: true)),
+                s is null ? null : Ui.Labeled("People and devices", Ui.Text($"{Dialogs.Plural(s.Members.Values.Count(x => x.RemovedAt is null), "person", "people")} · {Dialogs.Plural(s.Devices.Values.Count(d => d.MemberId is not null && d.RevokedAt is null), "device")}")),
+                space.State.LastSync is { } last ? Ui.Labeled("Last sync", Ui.Text(Ui.LocalDateTime(last))) : null,
+                space.LastError is { } err ? Ui.Text(err, wrap: true) : null,
+                space.HeldDeletions is { } n ? Ui.Button($"Send These {n} Deletions Anyway", () => { space.PushHeldDeletionsAnyway(); App.SyncTeams(announce: true); Refresh(); }) : null);
+            foreach (var p in space.Problems()) card.Children.Add(Ui.Text(p, 12, wrap: true));
+            var sp = space;
+            card.Children.Add(Ui.Row(
+                Ui.Button("Sync Now", () => { App.SyncTeams(announce: true); Refresh(); }, ""),
+                Ui.Button("Copy Invitation", () =>
+                {
+                    var pkg = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
+                    pkg.SetText(TeamDialogs.Invitation(sp));
+                    global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+                }, ""),
+                Ui.Button("Leave Team…", async () => { await TeamDialogs.Leave(sp); window.RefreshTeamNav(); Refresh(); }, "")));
+            col.Children.Add(Ui.Card(card));
+        }
+        return col;
     }
 
     FrameworkElement SyncSection()
@@ -281,7 +318,7 @@ public sealed class SettingsPage(MainWindow window) : PageBase
 
     FrameworkElement AboutSection()
     {
-        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0";
+        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.2.0";
         return Ui.Card(Ui.Col(
             Ui.Subheading("TimeCraft for Windows " + version),
             Ui.Text("A time tracker with focus sessions and a diary. Shares its data format with TimeCraft for Mac.", wrap: true),

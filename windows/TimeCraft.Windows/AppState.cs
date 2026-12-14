@@ -17,6 +17,7 @@ public sealed class AppState
     public FocusEngine Focus { get; }
     public TimerControl Timers { get; }
     public RecordSync Sync { get; }
+    public TeamManager Teams { get; }
     public IdleMonitor Idle { get; } = new();
     public Prefs Prefs { get; }
     public string? LastError { get; set; }
@@ -35,7 +36,7 @@ public sealed class AppState
     public event Action<DateTimeOffset>? IdleReturned;
 
     readonly DispatcherQueue queue;
-    readonly DispatcherQueueTimer saveTimer, changedTimer, tickTimer, syncTimer, slowTimer;
+    readonly DispatcherQueueTimer saveTimer, changedTimer, tickTimer, syncTimer, slowTimer, teamTimer;
     bool dirty;
 
     AppState(DispatcherQueue queue)
@@ -48,12 +49,15 @@ public sealed class AppState
         Focus = new FocusEngine(Tracker);
         Timers = new TimerControl(Tracker, Focus);
         Sync = new RecordSync(Store, Environment.MachineName, MachineId());
+        Teams = new TeamManager(Store, new Native.DpapiKeyProtector(), MachineId());
+        Tracker.Teams = Teams;
 
         saveTimer = Timer(TimeSpan.FromSeconds(1.5), repeat: false, SaveNow);
         changedTimer = Timer(TimeSpan.FromMilliseconds(80), repeat: false, () => DataChanged?.Invoke());
         tickTimer = Timer(TimeSpan.FromSeconds(1), repeat: true, OnTick);
         syncTimer = Timer(TimeSpan.FromSeconds(60), repeat: true, () => SyncNow(quiet: true));
         slowTimer = Timer(TimeSpan.FromMinutes(30), repeat: true, BackupIfNeeded);
+        teamTimer = Timer(TimeSpan.FromSeconds(15), repeat: true, () => SyncTeams());
 
         Tracker.Changed += () =>
         {
@@ -99,7 +103,9 @@ public sealed class AppState
         tickTimer.Start();
         syncTimer.Start();
         slowTimer.Start();
+        teamTimer.Start();
         BackupIfNeeded();
+        if (Teams.Spaces.Count > 0) queue.TryEnqueue(() => SyncTeams());
         if (Sync.Folder is not null && Prefs.SyncAutomatically) queue.TryEnqueue(() => SyncNow(quiet: true));
     }
 
@@ -120,6 +126,7 @@ public sealed class AppState
         {
             Store.Save();
             dirty = false;
+            if (Teams.Spaces.Count > 0) queue.TryEnqueue(DispatcherQueuePriority.Low, () => SyncTeams());
             if (Sync.Folder is not null && Prefs.SyncAutomatically)
             {
                 syncTimer.Stop();
@@ -145,6 +152,27 @@ public sealed class AppState
         if (!quiet || Sync.HeldDeletions is not null) DataChanged?.Invoke();
         return Sync.LastError;
     }
+
+    /// <summary>One round with every team folder: sends this PC's changes, reads everyone else's.</summary>
+    public void SyncTeams(bool announce = false)
+    {
+        if (Teams.Spaces.Count == 0 || Store.LoadFailed) return;
+        if (dirty) SaveNow();
+        var before = Teams.Spaces.ToDictionary(s => s.Id, s => (s.Team?.Members.Count, s.OpenRequests.Count(), s.Team?.Entries.Count, s.Me));
+        var data = TcJson.Canonical(TeamSlices.AllTeams(Store.Data));
+        foreach (var s in Teams.Spaces.ToList())
+        {
+            try { s.SyncNow(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { s.LastError = e.Message; }
+        }
+        var changed = data != TcJson.Canonical(TeamSlices.AllTeams(Store.Data));
+        if (changed) Tracker.NotifyReplaced();
+        var after = Teams.Spaces.ToDictionary(s => s.Id, s => (s.Team?.Members.Count, s.OpenRequests.Count(), s.Team?.Entries.Count, s.Me));
+        if (announce || changed || !before.SequenceEqual(after)) { TeamsChanged?.Invoke(); DataChanged?.Invoke(); }
+    }
+
+    /// <summary>Team membership, requests or team hours changed.</summary>
+    public event Action? TeamsChanged;
 
     public void BackupIfNeeded()
     {
@@ -182,8 +210,13 @@ public sealed class AppState
         tickTimer.Stop();
         syncTimer.Stop();
         slowTimer.Stop();
+        teamTimer.Stop();
         dirty = true;
         SaveNow();
+        foreach (var s in Teams.Spaces)
+        {
+            try { s.SyncNow(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        }
         if (Sync.Folder is not null && Prefs.SyncAutomatically && !Store.LoadFailed)
         {
             try { Sync.SyncNow(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -191,7 +224,7 @@ public sealed class AppState
     }
 
     /// <summary>A stable id for this PC, so a copied profile on another PC gets its own sync device id.</summary>
-    static string MachineId()
+    public static string MachineId()
     {
         try
         {

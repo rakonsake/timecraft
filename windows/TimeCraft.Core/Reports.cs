@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace TimeCraft.Core;
 
-public enum ReportGrouping { Client, Project, Task, Day, Tag }
+public enum ReportGrouping { Client, Project, Task, Day, Tag, Role, Source }
 
 public sealed class ReportRow
 {
@@ -26,6 +26,23 @@ public sealed record DayPart(TimeEntry Entry, DateTimeOffset Start, DateTimeOffs
 
 public static class Reports
 {
+    /// <summary>Personal, or the team a session's project belongs to (the Mac's sourceSlice).</summary>
+    public static (string Key, string Name, string Color) SourceSlice(this Tracker tr, TimeEntry e) =>
+        tr.TeamOfTask(e.TaskId) is { } team
+            ? (GuidText.Lower(team), tr.Teams?.TeamName(team) ?? "Team", "#4338CA")
+            : ("personal", "Personal", "#0E9F9A");
+
+    public static (string Key, string Name, string Color) RoleSlice(this Tracker tr, TimeEntry e)
+    {
+        var team = tr.TeamOfTask(e.TaskId);
+        if (team is { } t && e.RoleId is { } r && tr.Teams?.Role(t, r) is { } role) return (GuidText.Lower(role.Id), role.Name, role.ColorHex);
+        return ("none", team is null ? "Personal (no role)" : "No role", "#888888");
+    }
+
+    /// <summary>Groupings that make sense with the data at hand: Role and Source only once there is a team.</summary>
+    public static IEnumerable<ReportGrouping> Available(Tracker tr) =>
+        Enum.GetValues<ReportGrouping>().Where(g => g is not (ReportGrouping.Role or ReportGrouping.Source) || tr.Data.Projects.Any(p => p.TeamId is not null));
+
     /// <summary>
     /// Splits sessions at local midnight and clips them to the range, allocating each session's rounded
     /// duration in proportion (Store.reportDays on the Mac). Only for summaries and charts.
@@ -91,6 +108,14 @@ public static class Reports
                 case ReportGrouping.Day:
                     var key = part.LocalDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                     Add(key, () => new ReportRow { Key = key, Name = part.LocalDay.ToString("D", CultureInfo.CurrentCulture), ColorHex = "#3B82F6", SortKey = key }, part, t);
+                    break;
+                case ReportGrouping.Role:
+                    var role = tr.RoleSlice(part.Entry);
+                    Add(role.Key, () => new ReportRow { Key = role.Key, Name = role.Name, ColorHex = role.Color, SortKey = role.Name.ToLowerInvariant() }, part, t);
+                    break;
+                case ReportGrouping.Source:
+                    var src = tr.SourceSlice(part.Entry);
+                    Add(src.Key, () => new ReportRow { Key = src.Key, Name = src.Name, ColorHex = src.Color, SortKey = (src.Key == "personal" ? "0" : "1") + src.Name.ToLowerInvariant() }, part, t);
                     break;
                 case ReportGrouping.Tag:
                     var tags = tr.TagsFor(part.Entry);

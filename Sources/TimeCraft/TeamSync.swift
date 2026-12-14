@@ -820,15 +820,15 @@ enum TeamFolderReader {
         var members: [String: Any] = [:]
         for m in s.members.values { members[m.id.uuidString.lowercased()] = ["level": m.level.rawValue, "removed": m.removedAt != nil, "name": m.name] }
         var devices: [String: Any] = [:]
-        for d in s.devices.values { devices[d.id] = ["member": d.memberID?.uuidString.lowercased() ?? NSNull(), "revoked": d.revokedAt != nil] }
+        for d in s.devices.values { devices[d.id] = ["member": d.memberID?.uuidString.lowercased() as Any? ?? NSNull(), "revoked": d.revokedAt != nil] }
         var projects: [String: Any] = [:]
         for p in s.projects.values { projects[p.id.uuidString.lowercased()] = p.name }
         var tasks: [String: Any] = [:]
         for t in s.tasks.values { tasks[t.id.uuidString.lowercased()] = t.name }
         var assigns: [String: Any] = [:]
-        for (k, a) in s.assigns { assigns[k] = ["access": a.access.rawValue, "role": a.roleID?.uuidString.lowercased() ?? NSNull()] }
+        for (k, a) in s.assigns { assigns[k] = ["access": a.access.rawValue, "role": a.roleID?.uuidString.lowercased() as Any? ?? NSNull()] }
         var entries: [String: Any] = [:]
-        for (k, e) in s.entries { entries[k] = ["note": e.note, "start": iso(e.start), "end": iso(e.end), "role": e.roleID?.uuidString.lowercased() ?? NSNull()] }
+        for (k, e) in s.entries { entries[k] = ["note": e.note, "start": iso(e.start), "end": iso(e.end), "role": e.roleID?.uuidString.lowercased() as Any? ?? NSNull()] }
         let settings: [String: Any] = ["name": s.settings.name, "membersSeeAll": s.settings.membersSeeAll, "notesVisible": s.settings.notesVisible, "lockDays": s.settings.lockDays]
         return ["team": s.genesis.teamID.uuidString.lowercased(), "members": members, "devices": devices, "projects": projects,
                 "tasks": tasks, "assigns": assigns, "entries": entries, "settings": settings, "rejected": s.rejected.count, "bad": bad]

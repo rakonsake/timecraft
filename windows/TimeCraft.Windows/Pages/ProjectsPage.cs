@@ -146,6 +146,9 @@ public sealed class ProjectsPage : PageBase
         var menu = new MenuFlyout();
         AddItem(menu, "New task", () => _ = Dialogs.EditTask(null, p.Id));
         AddItem(menu, "Edit project", () => _ = Dialogs.EditProject(p));
+        var team = p.TeamId is { } tid ? App.Teams.Space(tid) : null;
+        if (team is not null) AddItem(menu, "People on this project…", () => _ = TeamDialogs.ProjectPeople(team, p.Id));
+        else if (App.Teams.Spaces.Any(x => x.IsAdmin)) AddItem(menu, "Move to a team…", () => _ = TeamDialogs.MoveToTeam(p));
         AddItem(menu, p.Archived ? "Unarchive" : "Archive", () => Tr.SetArchived(p.Id, !p.Archived));
         AddItem(menu, "Delete project", async () =>
         {
@@ -176,7 +179,9 @@ public sealed class ProjectsPage : PageBase
         });
         var title = Ui.Text(p.Name, 16, bold: true);
         if (p.Archived) title.Opacity = 0.6;
-        var header = Ui.Row(toggle, Ui.Dot(p.ColorHex, 12), title, Ui.Text(string.Join(" · ", summary), secondary: true), addTask, more);
+        var teamTag = team is null ? null : TeamDialogs.RoleTag(new TeamRole { Name = team.Name, ColorHex = "#4338CA" });
+        if (teamTag is not null) ToolTipService.SetToolTip(teamTag, "Belongs to the team " + team!.Name);
+        var header = Ui.Row(toggle, Ui.Dot(p.ColorHex, 12), title, teamTag, Ui.Text(string.Join(" · ", summary), secondary: true), addTask, more);
         body.Visibility = isCollapsed ? Visibility.Collapsed : Visibility.Visible;
         return Ui.Card(Ui.Col(header, body), 12);
     }

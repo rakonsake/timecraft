@@ -105,6 +105,36 @@ public class TeamSpaceTests : IDisposable
     }
 
     [Fact]
+    public void Timers_on_team_tasks_carry_member_and_role_and_reports_group_by_source_and_role()
+    {
+        var p = Setup();
+        var role = new TeamRole { Name = "Designer", ColorHex = "#EC4899" };
+        p.Owner.Save(role);
+        var a = p.Owner.Team!.Assigns[TeamAssign.Key(p.Project.Id, p.Nok.Me!.Value)];
+        p.Owner.Save(new TeamAssign { ProjectId = a.ProjectId, MemberId = a.MemberId, Access = a.Access, RoleId = role.Id });
+        p.Nok.SyncNow();
+        var mgr = new TeamManager(p.NokStore, new NoKeyProtection(), "m2");
+        var tr = new Tracker(p.NokStore) { Teams = mgr };
+        var personal = new Project { Name = "Home" };
+        var ptask = new TaskItem { Name = "Read", ProjectId = personal.Id };
+        tr.Upsert(personal); tr.Upsert(ptask);
+        var e = tr.Start(p.Task.Id, At(7000))!;
+        tr.Stop(e.Id, At(7600), prompt: false);
+        var pe = tr.Start(ptask.Id, At(8000))!;
+        tr.Stop(pe.Id, At(8300), prompt: false);
+        Assert.Equal(p.Nok.Me, e.MemberId);
+        Assert.Equal(role.Id, e.RoleId);
+        Assert.Null(pe.MemberId);
+        var parts = tr.ReportDays(tr.Data.Entries, null);
+        var bySource = tr.BuildRows(parts, ReportGrouping.Source);
+        Assert.Equal(["Personal", "Studio"], bySource.Select(r => r.Name));
+        var byRole = tr.BuildRows(parts, ReportGrouping.Role);
+        Assert.Contains(byRole, r => r.Name == "Designer" && r.Seconds == 600);
+        Assert.Single(tr.Filtered(new EntryFilter { Source = "personal" }));
+        Assert.Single(tr.Filtered(new EntryFilter { Source = GuidText.Lower(p.Owner.Id) }));
+    }
+
+    [Fact]
     public void A_rewritten_log_is_ignored_and_reported()
     {
         var p = Setup();

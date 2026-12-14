@@ -59,6 +59,8 @@ public sealed class EntryFilter
     public Guid? ProjectId { get; set; }
     public Guid? TaskId { get; set; }
     public string? Tag { get; set; }
+    /// <summary>null = everything, "personal", or a team id in lower case.</summary>
+    public string? Source { get; set; }
     public BillingFilter Billing { get; set; } = BillingFilter.All;
     public bool IncludeNonBillable { get; set; } = true;
     public string Query { get; set; } = "";
@@ -236,6 +238,7 @@ public static class EntrySearch
             if (f.ClientId is { } cid && tr.Project(t.ProjectId)?.ClientId != cid) return false;
             if (!f.IncludeNonBillable && !t.Billable) return false;
             if (f.TaskId is { } tid && e.TaskId != tid) return false;
+            if (f.Source is { } src && tr.SourceSlice(e).Key != src) return false;
             if (f.Tag is { } tag && !tr.TagsFor(e).Any(x => string.Equals(x, tag, StringComparison.OrdinalIgnoreCase))) return false;
             if (!EntryFilter.Matches(f.Billing, e)) return false;
             return q.IsEmpty || tr.Matches(e, q, f.SearchDiary);

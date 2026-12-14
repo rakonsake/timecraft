@@ -883,7 +883,7 @@ public sealed class TeamSpace
 }
 
 /// <summary>All the teams on this computer.</summary>
-public sealed class TeamManager
+public sealed class TeamManager : ITeamInfo
 {
     readonly DataStore store;
     readonly IKeyProtector protector;
@@ -903,6 +903,19 @@ public sealed class TeamManager
     }
 
     public TeamSpace? Space(Guid? id) => Spaces.FirstOrDefault(s => s.Id == id);
+
+    public string? TeamName(Guid team) => Space(team)?.Name;
+
+    public (Guid Member, Guid? Role)? Defaults(Guid team, Guid projectId)
+    {
+        if (Space(team) is not { Me: { } me, Team: { } s }) return null;
+        return (me, s.Assigns.TryGetValue(TeamAssign.Key(projectId, me), out var a) ? a.RoleId : null);
+    }
+
+    public TeamRole? Role(Guid team, Guid roleId) => Space(team)?.Team is { } s && s.Roles.TryGetValue(roleId, out var r) ? r : null;
+
+    public IReadOnlyList<TeamRole> Roles(Guid team) =>
+        Space(team)?.Team?.Roles.Values.Where(r => !r.Archived).OrderBy(r => r.Name, StringComparer.CurrentCulture).ToList() ?? [];
 
     public void SyncAll() { foreach (var s in Spaces) s.SyncNow(); }
 

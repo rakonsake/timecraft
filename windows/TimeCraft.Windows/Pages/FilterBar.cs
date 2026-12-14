@@ -12,6 +12,8 @@ internal sealed class FilterBar
     public FrameworkElement View { get; }
     readonly Action changed;
     readonly ComboBox projectBox = new() { MinWidth = 200 };
+    readonly ComboBox sourceBox = new() { MinWidth = 150, Visibility = Visibility.Collapsed };
+    List<(string? Key, string Label)> sources = [];
     readonly CalendarDatePicker from = new(), to = new();
     readonly StackPanel custom;
     List<(Guid? Client, Guid? Project, string Label)> scopes = [];
@@ -38,9 +40,20 @@ internal sealed class FilterBar
             filter.ProjectId = s.Project;
             changed();
         };
+        sourceBox.SelectionChanged += (_, _) =>
+        {
+            if (sourceBox.SelectedIndex < 0 || sourceBox.SelectedIndex >= sources.Count) return;
+            var key = sources[sourceBox.SelectedIndex].Key;
+            if (filter.Source == key) return;
+            filter.Source = key;
+            changed();
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sourceBox, "Source");
+        ToolTipService.SetToolTip(sourceBox, "Personal time or a team's time");
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         panel.Children.Add(rangeBox);
         panel.Children.Add(custom);
+        panel.Children.Add(sourceBox);
         panel.Children.Add(projectBox);
         if (billing)
             panel.Children.Add(Ui.Combo(Enum.GetValues<BillingFilter>().Select(b => (b, EntryFilter.Label(b))), filter.Billing, v => { filter.Billing = v; changed(); }, 170));
@@ -75,5 +88,16 @@ internal sealed class FilterBar
         projectBox.Items.Clear();
         foreach (var s in scopes) projectBox.Items.Add(s.Label);
         projectBox.SelectedIndex = index;
+
+        var teams = tr.Data.Projects.Select(p => p.TeamId).OfType<Guid>().Distinct()
+            .Select(t => (Key: (string?)GuidText.Lower(t), Label: tr.Teams?.TeamName(t) ?? "Team")).OrderBy(x => x.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+        sources = [(null, "All sources"), ("personal", "Personal")];
+        sources.AddRange(teams);
+        var si = sources.FindIndex(x => x.Key == Filter.Source);
+        if (si < 0) { Filter.Source = null; si = 0; }
+        sourceBox.Items.Clear();
+        foreach (var x in sources) sourceBox.Items.Add(x.Label);
+        sourceBox.SelectedIndex = si;
+        sourceBox.Visibility = teams.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 }

@@ -70,6 +70,21 @@ internal static class Dialogs
         var note = new TextBox { Text = e.Note, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 60, PlaceholderText = "What did you work on?" };
         var tags = new TextBox { Text = Tags.Text(e.Tags), PlaceholderText = "meeting, research" };
         ToolTipService.SetToolTip(tags, "Separate tags with commas. The task's own tags are added automatically.");
+        Guid? roleId = e.RoleId;
+        var roleHost = new ContentControl();
+        void UpdateRole()
+        {
+            var tid = task.SelectedIndex >= 0 ? choices[task.SelectedIndex].Id : e.TaskId;
+            var team = Tr.TeamOfTask(tid);
+            var roles = team is { } t ? App.Teams.Roles(t) : [];
+            if (team is null || roles.Count == 0) { roleHost.Content = null; return; }
+            var items = new List<(Guid?, string)> { (null, "No role") };
+            items.AddRange(roles.Select(r => ((Guid?)r.Id, r.Name)));
+            if (roleId is { } cur && !roles.Any(r => r.Id == cur)) roleId = null;
+            roleHost.Content = Ui.Labeled("Role (" + (App.Teams.TeamName(team.Value) ?? "team") + ")", Ui.Combo(items, roleId, v => roleId = v));
+        }
+        task.SelectionChanged += (_, _) => UpdateRole();
+        UpdateRole();
         var billed = new CheckBox { Content = "Billed", IsChecked = e.Billed };
         var paid = new CheckBox { Content = "Paid", IsChecked = e.Paid };
         var rating = new RatingControl { Value = e.Rating ?? -1, MaxRating = 5, IsClearEnabled = true, HorizontalAlignment = HorizontalAlignment.Left };
@@ -96,6 +111,7 @@ internal static class Dialogs
 
         var form = Ui.Col(
             Ui.Labeled("Task", task),
+            roleHost,
             Ui.Labeled("Date", date),
             Ui.Labeled("Start", start),
             Ui.Labeled("End", end),
@@ -112,6 +128,10 @@ internal static class Dialogs
         if (task.SelectedIndex < 0) return;
         var (ns, ne) = Times();
         e.TaskId = choices[task.SelectedIndex].Id;
+        var entryTeam = Tr.TeamOfTask(e.TaskId);
+        e.RoleId = entryTeam is null ? null : roleId;
+        if (entryTeam is { } et && e.MemberId is null) e.MemberId = App.Teams.Space(et)?.Me;
+        if (entryTeam is null) e.MemberId = null;
         // The pickers show minutes only: keep the recorded seconds unless the person moved the time.
         e.Start = SameMinute(e.Start, ns) ? e.Start : ns;
         e.End = e.End is { } oldEnd && ne is { } newEnd && SameMinute(oldEnd, newEnd) ? oldEnd : ne;
@@ -128,7 +148,7 @@ internal static class Dialogs
     static TimeEntry Clone(TimeEntry e) => new()
     {
         Id = e.Id, TaskId = e.TaskId, Start = e.Start, End = e.End, Note = e.Note, Billed = e.Billed, Paid = e.Paid,
-        Diary = e.Diary, Rating = e.Rating, Tags = [.. e.Tags], Extra = e.Extra,
+        Diary = e.Diary, Rating = e.Rating, Tags = [.. e.Tags], Extra = e.Extra, MemberId = e.MemberId, RoleId = e.RoleId,
     };
 
     static void Copy(TimeEntry from, TimeEntry to)
@@ -138,6 +158,7 @@ internal static class Dialogs
         to.End = from.End is { } x ? Tracker.WholeSeconds(x) : null;
         to.Note = from.Note; to.Billed = from.Billed; to.Paid = from.Paid;
         to.Diary = from.Diary; to.Rating = from.Rating; to.Tags = from.Tags;
+        to.MemberId = from.MemberId; to.RoleId = from.RoleId;
     }
 
     public static async Task MoveStart(Guid entryId)
@@ -212,8 +233,15 @@ internal static class Dialogs
         if (await GuardReadOnly()) return;
         var p = existing ?? new Project { ClientId = clientId, ColorHex = Tracker.ProjectColors[Tr.Data.Projects.Count % Tracker.ProjectColors.Length] };
         var name = new TextBox { Text = p.Name, PlaceholderText = "Project name", MinWidth = 320 };
+        Guid? team = p.TeamId;
+        var adminTeams = App.Teams.Spaces.Where(x => x.IsAdmin).ToList();
+        var teamRow = existing is null && adminTeams.Count > 0
+            ? Ui.Labeled("Belongs to", Ui.Combo(new[] { ((Guid?)null, "Personal") }.Concat(adminTeams.Select(x => ((Guid?)x.Id, x.Name))), team, v => team = v))
+            : p.TeamId is { } tid ? Ui.Labeled("Belongs to", Ui.Text((App.Teams.Space(tid)?.Name ?? "Team")
+                + (App.Teams.Space(tid)?.IsAdmin == true ? "" : " (only the team's owner or admins change team projects; your changes are not sent)"), wrap: true)) : null;
         var clients = new List<(Guid?, string)> { (null, "No client") };
-        clients.AddRange(Tr.Data.Clients.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).Select(c => ((Guid?)c.Id, c.Name)));
+        clients.AddRange(Tr.Data.Clients.Where(c => c.TeamId is null || c.TeamId == p.TeamId || existing is null)
+            .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).Select(c => ((Guid?)c.Id, c.Name + (c.TeamId is { } ct ? $" ({App.Teams.Space(ct)?.Name ?? "team"})" : ""))));
         Guid? client = p.ClientId;
         var clientBox = Ui.Combo(clients, client, v => client = v);
         var color = p.ColorHex;
@@ -235,7 +263,7 @@ internal static class Dialogs
         var due = new CalendarDatePicker { Date = p.DueDate?.ToLocalTime(), PlaceholderText = "No due date" };
         var notes = new TextBox { Text = p.Notes, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 60 };
         var form = Ui.Col(
-            Ui.Labeled("Name", name), Ui.Labeled("Client", clientBox), Ui.Labeled("Color", colors),
+            Ui.Labeled("Name", name), teamRow, Ui.Labeled("Client", clientBox), Ui.Labeled("Color", colors),
             Ui.Labeled($"Hourly rate ({Tr.Settings.CurrencyCode})", rate),
             Ui.Labeled("Rounding", Ui.Row(roundBox, roundMin, Ui.Text("minutes"))),
             Ui.Labeled("Planned hours", planned), Ui.Labeled("Budget", budget), Ui.Labeled("Due", due), Ui.Labeled("Notes", notes));
@@ -245,7 +273,9 @@ internal static class Dialogs
         void Apply(Project x)
         {
             x.Name = name.Text.Trim();
-            x.ClientId = client;
+            if (existing is null) x.TeamId = team;
+            // A project uses clients of its own kind: personal clients for personal projects, the team's for team projects.
+            x.ClientId = client is { } cid && Tr.Client(cid)?.TeamId != x.TeamId ? null : client;
             x.ColorHex = color;
             x.DefaultHourlyRate = double.IsNaN(rate.Value) ? 0 : rate.Value;
             x.DefaultRoundingMinutes = double.IsNaN(roundMin.Value) ? 0 : (int)roundMin.Value;

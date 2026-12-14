@@ -19,6 +19,11 @@ public sealed class Tracker(DataStore store)
     /// <summary>Raised when a recording ends normally (the app may ask for a diary note).</summary>
     public event Action<TimeEntry>? EntryFinished;
 
+    /// <summary>The teams on this computer (set by the app); null when there are none.</summary>
+    public ITeamInfo? Teams { get; set; }
+
+    public Guid? TeamOfTask(Guid taskId) => Task(taskId) is { } t ? Project(t.ProjectId)?.TeamId : null;
+
     public static readonly string[] ProjectColors = ["#3B82F6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#14B8A6", "#64748B"];
 
     public void Change(Action<AppData> change)
@@ -181,6 +186,11 @@ public sealed class Tracker(DataStore store)
         var when = at ?? Clock.NowWholeSeconds();
         if (!Settings.AllowSimultaneousTimers) StopAll(when);
         var e = new TimeEntry { TaskId = taskId, Start = WholeSeconds(when) };
+        if (TeamOfTask(taskId) is { } team && Teams?.Defaults(team, Task(taskId)!.ProjectId) is { } who)
+        {
+            e.MemberId = who.Member;
+            e.RoleId = who.Role;
+        }
         Change(d => { d.Entries.Add(e); d.LastTaskId = taskId; });
         return e;
     }
@@ -369,4 +379,14 @@ public static class Tags
     }
 
     public static string Text(IEnumerable<string> tags) => string.Join(", ", tags);
+}
+
+/// <summary>What the core needs to know about teams: names, roles and who this person is in each.</summary>
+public interface ITeamInfo
+{
+    string? TeamName(Guid team);
+    /// <summary>This person's member id and default role on a team project.</summary>
+    (Guid Member, Guid? Role)? Defaults(Guid team, Guid projectId);
+    TeamRole? Role(Guid team, Guid roleId);
+    IReadOnlyList<TeamRole> Roles(Guid team);
 }
