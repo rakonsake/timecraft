@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a new workflow or an improvement to TimeCraft.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Please search existing issues first. Use fictional examples and keep personal data out of public posts.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to accomplish?
+      description: Explain where your current workflow falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a successful result look like?
+      description: Describe the change from a user's perspective and how you would verify it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: What have you tried? Mention any trade-offs for offline use, privacy, or accessibility.

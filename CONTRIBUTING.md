@@ -2,7 +2,9 @@
 
 ## Report a problem
 
-[Open an issue](https://github.com/rakonsake/timecraft/issues/new) with the TimeCraft and macOS versions, the steps to reproduce the problem, and the expected and actual results. Use fictional project names and sample documents.
+For security or privacy concerns, follow the [private reporting instructions](SECURITY.md).
+
+[Open an issue](https://github.com/rakonsake/timecraft/issues/new/choose) with the TimeCraft and macOS versions, the steps to reproduce the problem, and the expected and actual results. Use fictional project names and sample documents.
 
 For sync problems, include the cloud provider, which Mac made each change, whether each device was online, and the order in which files arrived. Distinguish **Sync Now** for records from **Sync Attachments Now** for documents.
 
@@ -31,6 +33,10 @@ For manual tests, use a separate macOS test account, synthetic data, and a new s
 | Reports and search | [ReportsView](Sources/TimeCraft/ReportsView.swift) and [Search](Sources/TimeCraft/Search.swift) |
 | Data transfer | [Importer](Sources/TimeCraft/Importer.swift), [Migration](Sources/TimeCraft/Migration.swift), and [Vault](Sources/TimeCraft/Vault.swift) |
 | Multi-Mac behavior | [Record sync](Sources/TimeCraft/Sync.swift), [attachment sync](Sources/TimeCraft/AttachmentSync.swift), and [format notes](SYNC_FORMAT.md) |
+
+## Continuous integration
+
+[macOS CI](https://github.com/rakonsake/timecraft/actions/workflows/ci.yml) builds the release app, verifies its local signature, and runs both test scripts on pull requests targeting `main` and pushes to `main`. Maintainers can also run it manually from the Actions tab. A successful run does not establish notarization or verify cloud delivery between physical Macs.
 
 ## Propose a change
 

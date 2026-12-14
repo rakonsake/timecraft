@@ -1,5 +1,7 @@
 # TimeCraft
 
+[![macOS CI](https://github.com/rakonsake/timecraft/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rakonsake/timecraft/actions/workflows/ci.yml) · [MIT License](LICENSE) · [Security policy](SECURITY.md)
+
 TimeCraft is a native macOS app for people who want to see where their working hours went and what they accomplished. Track time by client, project, and task, then review each session alongside notes and the documents you worked on.
 
 Built with Swift and SwiftUI for **macOS 14 or later**. You can use it offline without a TimeCraft account or a subscription.
@@ -49,4 +51,8 @@ See the [user guide](USER-GUIDE.md) for recovery, conflict handling, export opti
 
 The app is a Swift Package Manager executable with no external package dependencies. Start in [TimeCraftApp.swift](Sources/TimeCraft/TimeCraftApp.swift) for the app lifecycle and [Store.swift](Sources/TimeCraft/Store.swift) for local state. The [contributor guide](CONTRIBUTING.md) covers tests and bug reports.
 
-Read the [version history](CHANGELOG.md) for changes and compatibility notes. This repository currently has no license file.
+Read the [version history](CHANGELOG.md) for changes and compatibility notes. Report bugs and suggest features through the [issue forms](https://github.com/rakonsake/timecraft/issues/new/choose). For security or privacy concerns, follow the [security policy](SECURITY.md).
+
+## License
+
+TimeCraft is available under the [MIT License](LICENSE).
