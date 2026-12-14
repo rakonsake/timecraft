@@ -167,17 +167,71 @@ public sealed class TeamSettings
     public bool MembersSeeAll { get; set; } = true;
     public bool NotesVisible { get; set; } = true;
     public int LockDays { get; set; }
+    /// <summary>Contributors may add new tasks to their projects (changing or deleting tasks stays with managers).</summary>
+    public bool ContributorsAddTasks { get; set; }
 
     public static TeamSettings From(JsonObject o) => new()
     {
         Name = TeamJson.Str(o, "name") ?? "", MembersSeeAll = TeamJson.Bool(o, "membersSeeAll") ?? true,
         NotesVisible = TeamJson.Bool(o, "notesVisible") ?? true, LockDays = (int)(TeamJson.Num(o, "lockDays") ?? 0),
+        ContributorsAddTasks = TeamJson.Bool(o, "contributorsAddTasks") ?? false,
     };
 
     public JsonObject ToJson() => new()
     {
-        ["lockDays"] = LockDays, ["membersSeeAll"] = MembersSeeAll, ["name"] = Name, ["notesVisible"] = NotesVisible,
+        ["contributorsAddTasks"] = ContributorsAddTasks, ["lockDays"] = LockDays, ["membersSeeAll"] = MembersSeeAll,
+        ["name"] = Name, ["notesVisible"] = NotesVisible,
     };
+}
+
+/// <summary>Work done together (a meeting, an off-site event, a trip to a government office) logged once for
+/// everyone on the project or the people chosen. Every attendee's app adds the time to its own entries.</summary>
+public sealed class TeamSharedWork
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TaskId { get; set; }
+    /// <summary>Seconds since 1970, whole seconds (the Mac writes ISO 8601 without fractions).</summary>
+    public double Start { get; set; }
+    public double End { get; set; }
+    public string Note { get; set; } = "";
+    public Guid Organizer { get; set; }
+    public List<Guid> Attendees { get; set; } = [];
+
+    public static TeamSharedWork? From(JsonObject o)
+    {
+        if (!TeamJson.Guid(o, "id", out var id) || !TeamJson.Guid(o, "taskID", out var t) || !TeamJson.Guid(o, "organizer", out var org)) return null;
+        if (TeamJson.Date(o, "start") is not { } start || TeamJson.Date(o, "end") is not { } end) return null;
+        var people = new List<Guid>();
+        if (o["attendees"] is JsonArray a)
+            foreach (var x in a)
+            {
+                if (x is JsonValue v && v.GetValueKind() == JsonValueKind.String && Guid.TryParse(v.GetValue<string>(), out var g)) people.Add(g);
+                else return null;
+            }
+        else if (o["attendees"] is not null) return null;
+        return new TeamSharedWork { Id = id, TaskId = t, Start = start, End = end, Note = TeamJson.Str(o, "note") ?? "", Organizer = org, Attendees = people };
+    }
+
+    public JsonObject ToJson()
+    {
+        var a = new JsonArray();
+        foreach (var g in Attendees) a.Add(GuidText.Upper(g));
+        return new JsonObject
+        {
+            ["attendees"] = a, ["end"] = TeamJson.DateText(End), ["id"] = GuidText.Upper(Id), ["note"] = Note,
+            ["organizer"] = GuidText.Upper(Organizer), ["start"] = TeamJson.DateText(Start), ["taskID"] = GuidText.Upper(TaskId),
+        };
+    }
+
+    /// <summary>The id of one person's entry for this shared work, the same on every device and on the Mac:
+    /// SHA-256 of "shared:&lt;id&gt;:&lt;member&gt;" (lowercase ids), first 16 bytes as a version-4 UUID.</summary>
+    public static Guid EntryId(Guid work, Guid member)
+    {
+        var b = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("shared:" + GuidText.Lower(work) + ":" + GuidText.Lower(member)))[..16];
+        b[6] = (byte)((b[6] & 0x0F) | 0x40);
+        b[8] = (byte)((b[8] & 0x3F) | 0x80);
+        return new Guid(Convert.ToHexString(b));   // big-endian, as the Mac reads the bytes
+    }
 }
 
 static class TeamJson
@@ -353,6 +407,7 @@ public sealed class TeamState
     public Dictionary<Guid, Project> Projects { get; } = [];
     public Dictionary<Guid, TaskItem> Tasks { get; } = [];
     public Dictionary<string, TeamAssign> Assigns { get; } = [];
+    public Dictionary<Guid, TeamSharedWork> SharedWork { get; } = [];
     /// <summary>Keyed by "entry id@member id": each person writes only in their own namespace.</summary>
     public Dictionary<string, TimeEntry> Entries { get; } = [];
     public Dictionary<string, (double T, string D)> Stamps { get; } = [];
@@ -433,8 +488,9 @@ public static class TeamFold
         foreach (var l in pending)
             s.Rejected.Add(new TeamRejection(l.Device, l.Seq, l.Kind, s.Signer(l) is null ? "Signed by a device that is not approved" : "Not allowed for this person"));
         foreach (var l in sorted.Where(l => l.Kind == "task")) if (ApplyTask(l, s) is { } r) s.Rejected.Add(r);
+        foreach (var l in sorted.Where(l => l.Kind == "shared")) if (ApplySharedWork(l, s) is { } r) s.Rejected.Add(r);
         foreach (var l in sorted.Where(l => l.Kind == "entry")) if (ApplyEntry(l, s) is { } r) s.Rejected.Add(r);
-        foreach (var l in sorted.Where(l => !Governance.Contains(l.Kind) && l.Kind is not "task" and not "entry"))
+        foreach (var l in sorted.Where(l => !Governance.Contains(l.Kind) && l.Kind is not "task" and not "shared" and not "entry"))
             s.Rejected.Add(new TeamRejection(l.Device, l.Seq, l.Kind, "Unknown record kind"));
         return s;
     }
@@ -581,10 +637,31 @@ public static class TeamFold
             return null;
         }
         if (l.Rec is null || Record<TaskItem>(l.Rec, "task") is not { } v || v.Id != uuid) return Reject(l, "Unreadable task");
-        if (s.Access(m, v.ProjectId) != ProjectAccess.Manager) return Reject(l, "Only managers change tasks");
+        // With the team's setting on, contributors may add tasks; changing them stays with managers.
+        var adding = current is null && s.Settings.ContributorsAddTasks && s.Access(m, v.ProjectId)?.CanLog() == true;
+        if (s.Access(m, v.ProjectId) != ProjectAccess.Manager && !adding) return Reject(l, "Only managers change tasks");
         if (current is not null && current.ProjectId != v.ProjectId && s.Access(m, current.ProjectId) != ProjectAccess.Manager)
             return Reject(l, "Only managers of both projects move tasks");
         if (Newer(l, s)) { s.Tasks[uuid] = v; Stamp(l, s); }
+        return null;
+    }
+
+    static TeamRejection? ApplySharedWork(TeamLine l, TeamState s)
+    {
+        if (s.Signer(l) is not { } m) return Reject(l, "Signed by a device that is not approved");
+        if (!Guid.TryParse(l.Id, out var uuid)) return Reject(l, "Bad id");
+        s.SharedWork.TryGetValue(uuid, out var current);
+        if (current is not null && current.Organizer != m && !s.IsAdmin(m)) return Reject(l, "Only the person who logged it changes shared work");
+        if (l.Del)
+        {
+            if (Newer(l, s)) { s.SharedWork.Remove(uuid); Stamp(l, s); }
+            return null;
+        }
+        if (l.Rec is null || TeamSharedWork.From(l.Rec) is not { } v || v.Id != uuid) return Reject(l, "Unreadable shared work");
+        if (v.Organizer != (current?.Organizer ?? m)) return Reject(l, "Shared work names another organizer");
+        if (!(v.End > v.Start)) return Reject(l, "Shared work has no length");
+        if (s.ProjectOfTask(v.TaskId) is not { } p || s.Access(m, p)?.CanLog() != true) return Reject(l, "Not a contributor on this project");
+        if (Newer(l, s)) { s.SharedWork[uuid] = v; Stamp(l, s); }
         return null;
     }
 

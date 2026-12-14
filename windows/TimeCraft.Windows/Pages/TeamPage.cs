@@ -74,12 +74,25 @@ public sealed class TeamPage(Guid teamId) : PageBase
         }
         foreach (var problem in space.Problems().Concat(space.LastError is { } e ? new[] { e } : Array.Empty<string>()))
             page.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = problem });
+        if (space.SharedAdded.Count > 0)
+        {
+            var bar = new InfoBar
+            {
+                IsOpen = true, IsClosable = true, Severity = InfoBarSeverity.Informational, Title = "Added to your time",
+                Message = string.Join("\n", space.SharedAdded.Select(w => AppState.SharedWorkLine(space, w)))
+                    + "\nNot there? Delete the entry in Time Entries; it will not come back.",
+            };
+            bar.Closed += (_, _) => space.SharedAdded.Clear();
+            page.Children.Add(bar);
+        }
 
         page.Children.Add(Ui.Row(
             Ui.Combo(Enum.GetValues<TeamPeriod>().Select(p => (p, TeamReports.Label(p))), period, v => { period = v; Refresh(); }, 140),
             Ui.Combo(Enum.GetValues<TeamGrouping>().Select(g => (g, "By " + g.ToString().ToLowerInvariant())), grouping, v => { grouping = v; Refresh(); }, 140),
             Ui.Button("Export CSV…", () => _ = Ui.SaveBytes($"{space.Name} {TeamReports.Label(period)}.csv", "CSV", ".csv",
                 TeamReports.Csv(entries, s, me, space.Name, Clock.Now(), range)), ""),
+            s.Tasks.Values.Any(t => s.Access(me, t.ProjectId)?.CanLog() == true)
+                ? Ui.Button("Log Shared Work…", () => _ = TeamDialogs.SharedWork(space), "") : null,
             Ui.Button("People & Roles", () => _ = TeamDialogs.People(space), ""),
             space.IsAdmin ? Ui.Button("Team Settings", () => _ = TeamDialogs.Settings(space), "") : null,
             Ui.IconButton("", "Sync now", () => App.SyncTeams(announce: true))));

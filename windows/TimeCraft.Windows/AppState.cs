@@ -167,6 +167,10 @@ public sealed class AppState
                 s.SyncNow();
                 // The person is usually on another page when a change is undone: tell them.
                 if (s.LastReverted > 0) Notify?.Invoke("Team change undone", s.LastError ?? "");
+                var shownShared = sharedNotified.TryGetValue(s.Id, out var n) ? n : 0;
+                if (s.SharedAdded.Count > shownShared)
+                    Notify?.Invoke(s.Name + ": time added for you", string.Join("\n", s.SharedAdded.Skip(shownShared).Select(w => SharedWorkLine(s, w))));
+                sharedNotified[s.Id] = s.SharedAdded.Count;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { s.LastError = e.Message; }
         }
@@ -174,6 +178,20 @@ public sealed class AppState
         if (changed) Tracker.NotifyReplaced();
         var after = Teams.Spaces.ToDictionary(s => s.Id, s => (s.Team?.Members.Count, s.OpenRequests.Count(), s.Team?.Entries.Count, s.Me));
         if (announce || changed || !before.SequenceEqual(after)) { TeamsChanged?.Invoke(); DataChanged?.Invoke(); }
+    }
+
+    readonly Dictionary<Guid, int> sharedNotified = [];
+
+    /// <summary>"Nok: Website › Site visit, 14 Dec 09:00–12:00 — note".</summary>
+    public static string SharedWorkLine(TeamSpace space, TeamSharedWork w)
+    {
+        var s = space.Team;
+        var who = s is not null && s.Members.TryGetValue(w.Organizer, out var m) ? m.Name : "Someone";
+        var task = s is not null && s.Tasks.TryGetValue(w.TaskId, out var t)
+            ? (s.Projects.TryGetValue(t.ProjectId, out var p) ? p.Name : "") + " › " + t.Name : "—";
+        var start = DateTimeOffset.UnixEpoch.AddSeconds(w.Start);
+        var end = DateTimeOffset.UnixEpoch.AddSeconds(w.End);
+        return $"{who}: {task}, {UI.Ui.LocalDateTime(start)}–{UI.Ui.LocalTime(end)}" + (w.Note.Length > 0 ? " — " + w.Note : "");
     }
 
     /// <summary>Team membership, requests or team hours changed.</summary>

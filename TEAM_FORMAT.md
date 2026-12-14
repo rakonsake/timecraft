@@ -42,12 +42,13 @@ To delete, the payload carries `"del":true` in place of `rec`. Lines are only ev
 
 | Kind | id | Record |
 | --- | --- | --- |
-| `team` | team uuid | settings: `name`, `membersSeeAll`, `notesVisible`, `lockDays` |
+| `team` | team uuid | settings: `name`, `membersSeeAll`, `notesVisible`, `lockDays`, `contributorsAddTasks` (missing = false) |
 | `member` | member uuid | `name`, `colorHex`, `level` (owner, admin, member, viewer), `shareLive`, optional `removedAt` |
 | `device` | device id | `memberID`, `key`, `name`, optional `revokedAt`, optional `proof` |
 | `role` | role uuid | `name`, `colorHex`, optional `hourlyRate`, `archived` |
 | `client`, `project`, `task` | record uuid | the same JSON as in data.json. A project also carries `teamID`. |
 | `assign` | `<projectID>_<memberID>` in lower case | `projectID`, `memberID`, `access` (manager, contributor, viewer), optional `roleID` |
+| `shared` | shared work uuid | work done together: `id`, `taskID`, `start`, `end`, `note`, `organizer` (member uuid), `attendees` (member uuids) |
 | `entry` | entry uuid | a data.json time entry with `memberID` and optional `roleID`. `diary` and `rating` are never written. |
 
 ## Folding
@@ -56,7 +57,7 @@ Every client computes the same state from the same lines:
 
 1. Collect every verified line from every log and sort it by `(t, device id, line number)`.
 2. Apply the governance kinds (team, member, device, role, client, project, assign) in rounds. In each round, a line is applied once its signer is authorized by the state so far. Rounds repeat until nothing changes, so an approval signed by a device whose clock runs slow still counts. Lines that never become authorized are rejected.
-3. Apply tasks, then entries, in time order.
+3. Apply tasks, then shared work, then entries, in time order.
 4. For the same record, the later `(t, device)` wins.
 
 ### Who may sign
@@ -66,7 +67,9 @@ A line's signer is the device that wrote the log. Its `device` record must carry
 - **Owner and admins** may change settings, members, devices, roles, clients, projects and assignments. Admins may not create, change or remove admins. Nobody changes the owner, who always keeps the level `owner`.
 - **A member** may change only their own name, colour and `shareLive`.
 - **Devices** are approved by an admin, or by the same member from an approved device. In that case the record must carry `proof`: the new device's signature over `TimeCraft team device\n<team>\n<member>\n<device>`.
-- **Managers** of a project may assign contributors and viewers to it, and manage its tasks.
+- **Managers** of a project may assign contributors and viewers to it, and manage its tasks. With `contributorsAddTasks` on, contributors may also add tasks that do not exist yet; changing, moving or deleting a task stays with managers.
+- **Shared work** may be logged by anyone with manager or contributor access to the task's project, with `end` after `start`. Only its organizer (or an admin) may change or delete it, and the organizer never changes. It holds no time itself: each attendee's client adds an entry of its own, with the id below, once. The entry is an ordinary entry, so the attendee may edit or delete it; a client never adds it again once that entry's key has a stamp in the folded state (it was written or deleted), or once that client has added it before.
+  The entry id is the same on every device and platform: SHA-256 of the UTF-8 text `shared:<shared work id>:<member id>` (both ids lower case), first 16 bytes, with byte 6 set to `(b & 0x0F) | 0x40` and byte 8 to `(b & 0x3F) | 0x80`, read as a UUID in byte order. Test vector: work `11111111-2222-4333-8444-555555555555`, member `aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee` → `dbcda4db-6281-4550-a731-b2d6df13dbc9`.
 - **Entries** belong to the member who wrote them. They are stored under the key `<entry id>@<member id>`, so nobody can overwrite someone else's entry. The signer needs manager or contributor access to the entry's project, and with `lockDays` set, may not change entries older than that.
 
 Removing a member sets `removedAt` and keeps the level, so what they did before the removal still counts.
@@ -74,6 +77,8 @@ Removing a member sets `removedAt` and keeps the level, so what they did before 
 ## Local files (not shared)
 
 Each client keeps its device key and its copy of the verified lines under its own support folder (`teams/<team id>/`). It also keeps the person's own team entries, with their private diary text, in `mine.json`. On the Mac the key is a file only that user can read. On Windows it is encrypted with DPAPI for the current user.
+
+If `mine.json` cannot be read, the client moves it aside (`mine.json.unreadable-<time>`) and writes a `recover` marker; the same holds when `mine.json` is missing although records were synced before. Until the copy is rebuilt from the folder, the client sends nothing, so nothing missing locally is read as a deletion. A change that cannot be written to the log stays local and is sent at the next sync. Reports that cover a period count only the part of an entry inside it (an entry across midnight is split between the days).
 
 ## Test fixtures
 

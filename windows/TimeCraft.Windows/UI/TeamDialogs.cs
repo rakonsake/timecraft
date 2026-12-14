@@ -313,12 +313,17 @@ internal static class TeamDialogs
     public static async Task Settings(TeamSpace space)
     {
         if (space.Team is not { } s) return;
-        var t = new TeamSettings { Name = s.Settings.Name, MembersSeeAll = s.Settings.MembersSeeAll, NotesVisible = s.Settings.NotesVisible, LockDays = s.Settings.LockDays };
+        var t = new TeamSettings
+        {
+            Name = s.Settings.Name, MembersSeeAll = s.Settings.MembersSeeAll, NotesVisible = s.Settings.NotesVisible,
+            LockDays = s.Settings.LockDays, ContributorsAddTasks = s.Settings.ContributorsAddTasks,
+        };
         var name = new TextBox { Text = t.Name, MinWidth = 260 };
         var lockChoices = new[] { (0, "Never") }.Concat(new[] { 7, 14, 30, 60, 90 }.Select(d => (d, $"{d} days")));
         var form = Ui.Col(
             Ui.Labeled("Team name", name),
             Ui.Check("Contributors see everyone's time on their projects", t.MembersSeeAll, v => t.MembersSeeAll = v),
+            Ui.Check("Contributors can add tasks to their projects", t.ContributorsAddTasks, v => t.ContributorsAddTasks = v),
             Ui.Check("Show notes to the team", t.NotesVisible, v => t.NotesVisible = v),
             Ui.Labeled("Lock entries older than", Ui.Combo(lockChoices, t.LockDays, v => t.LockDays = v)),
             Ui.Text("Anyone with access to the team folder can read its files. These settings only change what TimeCraft shows.", 12, secondary: true, wrap: true));
@@ -326,6 +331,56 @@ internal static class TeamDialogs
         if (await Ui.ShowAsync("Team Settings", form) != ContentDialogResult.Primary || name.Text.Trim().Length == 0) return;
         t.Name = name.Text.Trim();
         await Run(space, () => space.Save(t));
+    }
+
+    /// <summary>Work done together (a meeting, an event, an errand): logged once for everyone on the project or the people chosen.</summary>
+    public static async Task SharedWork(TeamSpace space)
+    {
+        if (space.Team is not { } s || space.Me is not { } me) return;
+        var tasks = s.Tasks.Values.Where(t => !t.Completed && s.Access(me, t.ProjectId)?.CanLog() == true)
+            .Select(t => (t.Id, (s.Projects.TryGetValue(t.ProjectId, out var p) ? p.Name : "") + " › " + t.Name))
+            .OrderBy(x => x.Item2, StringComparer.CurrentCultureIgnoreCase).ToList();
+        if (tasks.Count == 0) { await Ui.Info(space.Name, "There is no team task you can log time on."); return; }
+        var taskId = tasks[0].Id;
+        var nowLocal = Clock.Now().ToLocalTime();
+        var date = new CalendarDatePicker { Date = nowLocal.Date, MinWidth = 200 };
+        var start = new TimePicker { Time = nowLocal.AddHours(-1).TimeOfDay, MinuteIncrement = 1 };
+        var end = new TimePicker { Time = nowLocal.TimeOfDay, MinuteIncrement = 1 };
+        var note = new TextBox { PlaceholderText = "Meeting, event, errand…", MinWidth = 300 };
+        var everyone = true;
+        var chosen = new HashSet<Guid>();
+        var peopleHost = new StackPanel { Spacing = 2 };
+        List<TeamMember> People() => s.Members.Values
+            .Where(m => m.RemovedAt is null && s.ProjectOfTask(taskId) is { } p && s.Access(m.Id, p)?.CanLog() == true)
+            .OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        void Fill()
+        {
+            peopleHost.Children.Clear();
+            if (everyone) return;
+            foreach (var m in People())
+            {
+                var c = Ui.Check(m.Name + (m.Id == me ? " (you)" : ""), m.Id == me || chosen.Contains(m.Id), v => { if (v) chosen.Add(m.Id); else chosen.Remove(m.Id); });
+                c.IsEnabled = m.Id != me;
+                peopleHost.Children.Add(c);
+            }
+        }
+        var form = Ui.Col(
+            Ui.Text("For work done together, such as a meeting, an event or an errand. Each person's TimeCraft adds this time to their own entries; anyone can delete theirs.", 12, secondary: true, wrap: true),
+            Ui.Labeled("Task", Ui.Combo(tasks, taskId, v => { taskId = v; Fill(); }, 300)),
+            Ui.Labeled("Date", date),
+            Ui.Labeled("Start", start),
+            Ui.Labeled("End", end),
+            Ui.Labeled("Note", note),
+            Ui.Check("Everyone on this project", true, v => { everyone = v; Fill(); }),
+            peopleHost);
+        form.MinWidth = 480;
+        if (await Ui.ShowAsync("Log Shared Work", Ui.Scroll(form), primary: "Log") != ContentDialogResult.Primary) return;
+        var d = date.Date ?? nowLocal;
+        var from = Dialogs.Combine(d, start.Time);
+        var to = Dialogs.Combine(d, end.Time);
+        if (to <= from) to = to.AddDays(1); // past midnight
+        var people = everyone ? People().Select(m => m.Id).ToList() : chosen.ToList();
+        await Run(space, () => space.LogSharedWork(taskId, from, to, note.Text.Trim(), people));
     }
 
     /// <summary>Who is on a team project, with what access and role (managers and admins change it).</summary>

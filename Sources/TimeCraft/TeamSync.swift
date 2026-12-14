@@ -506,7 +506,6 @@ final class TeamSpace: ObservableObject, Identifiable {
         // Rebuilding: forget what was last applied, so nothing missing here reads as a deletion.
         if recovering { local.base = [:] }
         if let s = state, me != nil, !store.loadFailed, !recovering {
-            addSharedWork(s)
             let d = store.data
             var changes: [(kind: String, id: String, rec: Data?)] = []
             var reverted = 0
@@ -566,13 +565,19 @@ final class TeamSpace: ObservableObject, Identifiable {
         local.lastSync = Date()
         lastSync = local.lastSync
         saveLocal()
+        // Shared work that names this person becomes their entry now, and is sent at once.
+        if let folded = state, !Store.shared.loadFailed, addSharedWork(folded) {
+            syncing = false
+            return syncNow()
+        }
         return true
     }
 
     /// Turns shared work that names this person into their own entry (once, with an id that is the
     /// same on all their devices). An entry they deleted is not added again.
-    private func addSharedWork(_ s: TeamState) {
-        guard let me else { return }
+    @discardableResult
+    private func addSharedWork(_ s: TeamState) -> Bool {
+        guard let me else { return false }
         let store = Store.shared
         var d = store.data
         var done = Set(local.sharedDone ?? [])
@@ -592,10 +597,11 @@ final class TeamSpace: ObservableObject, Identifiable {
             if w.organizer != me { added.append(w) }
         }
         local.sharedDone = Array(done).sorted()
-        if !added.isEmpty || d.entries.count != store.data.entries.count {
-            store.data = d
-            sharedAdded = (sharedAdded + added).suffix(20)
-        }
+        saveLocal()
+        guard d.entries.count != store.data.entries.count else { return false }
+        store.data = d
+        sharedAdded = Array((sharedAdded + added).suffix(20))
+        return true
     }
 
     /// Logs work done together, once, for the people chosen (this person always included).
@@ -609,9 +615,6 @@ final class TeamSpace: ObservableObject, Identifiable {
         guard write([("shared", w.id.uuidString.lowercased(), rec(w))]) else {
             throw TeamError(lastError ?? "The team folder could not be written.")
         }
-        pull()
-        refold()
-        if let s = state { addSharedWork(s) }
         syncNow()
     }
 

@@ -269,6 +269,8 @@ public sealed class TeamSpace
         [JsonPropertyName("base")] public Dictionary<string, string> Base { get; set; } = [];
         [JsonPropertyName("lastT")] public double LastT { get; set; }
         [JsonPropertyName("lastSync")] public DateTimeOffset? LastSync { get; set; }
+        /// <summary>Shared work already turned into this person's entry (lowercase ids).</summary>
+        [JsonPropertyName("sharedDone")] public List<string>? SharedDone { get; set; }
     }
 
     readonly DataStore store;
@@ -310,6 +312,11 @@ public sealed class TeamSpace
     public bool CanChangeProjects => IsAdmin;
     /// <summary>Adding or changing tasks: owners, admins and the project's managers.</summary>
     public bool CanChangeTasks(Guid projectId) => Team?.Access(Me, projectId) == ProjectAccess.Manager;
+    /// <summary>Adding tasks: managers, and contributors when the team allows it.</summary>
+    public bool CanAddTasks(Guid projectId) =>
+        CanChangeTasks(projectId) || (Team is { } t && t.Settings.ContributorsAddTasks && t.Access(Me, projectId)?.CanLog() == true);
+    /// <summary>Shared work others logged for this person since the notice was last cleared.</summary>
+    public List<TeamSharedWork> SharedAdded { get; } = [];
     public bool WasRefused => Team is { } t && t.Devices.TryGetValue(State.DeviceId, out var d) && d.RevokedAt is not null;
     public IEnumerable<TeamJoinRequest> OpenRequests =>
         Requests.Where(r => r.Device != State.DeviceId && !(Team?.Devices.ContainsKey(r.Device) ?? false));
@@ -644,7 +651,7 @@ public sealed class TeamSpace
         return list;
     }
 
-    bool Allowed(string kind, string id, TeamState s, AppData d)
+    bool Allowed(string kind, string id, TeamState s, AppData d, bool del = false)
     {
         if (Me is not { } me) return false;
         if (s.IsAdmin(me)) return true;
@@ -656,8 +663,11 @@ public sealed class TeamSpace
                 return e is null || s.Access(me, s.ProjectOfTask(e.TaskId))?.CanLog() == true;
             case "task":
                 var tg = Guid.TryParse(id, out var y2) ? y2 : Guid.Empty;
-                var pid = d.Tasks.FirstOrDefault(t => t.Id == tg)?.ProjectId ?? (s.Tasks.TryGetValue(tg, out var st) ? st.ProjectId : null);
-                return s.Access(me, pid) == ProjectAccess.Manager;
+                s.Tasks.TryGetValue(tg, out var existing);
+                var pid = d.Tasks.FirstOrDefault(t => t.Id == tg)?.ProjectId ?? existing?.ProjectId;
+                if (s.Access(me, pid) == ProjectAccess.Manager) return true;
+                // The team's setting lets contributors add (not change or delete) tasks.
+                return !del && existing is null && s.Settings.ContributorsAddTasks && s.Access(me, pid)?.CanLog() == true;
             default:
                 return false;
         }
@@ -711,7 +721,7 @@ public sealed class TeamSpace
                 if (present.Contains(key0)) continue;
                 var parts = key0.Split(':', 2);
                 if (parts.Length != 2) continue;
-                if (Allowed(parts[0], parts[1], s, d)) { changes.Add(new Change(parts[0], parts[1], null)); deletions++; } else reverted++;
+                if (Allowed(parts[0], parts[1], s, d, del: true)) { changes.Add(new Change(parts[0], parts[1], null)); deletions++; } else reverted++;
             }
             if (RecordSync.IsMassDeletion(deletions, State.Base.Count) && !allowMassDeleteOnce)
             {
@@ -738,7 +748,63 @@ public sealed class TeamSpace
         if (recovering) FinishRecovery();
         State.LastSync = DateTimeOffset.UtcNow;
         SaveLocal();
+        // Shared work that names this person becomes their entry now, and is sent at once.
+        if (Team is { } folded && !store.LoadFailed && AddSharedWork(folded)) return SyncNow();
         return true;
+    }
+
+    /// <summary>Turns shared work that names this person into their own entry, once, with an id that is the same
+    /// on all their devices. An entry they deleted is not added again.</summary>
+    bool AddSharedWork(TeamState s)
+    {
+        if (Me is not { } me) return false;
+        var d = store.Data;
+        var done = new HashSet<string>(State.SharedDone ?? []);
+        var countBefore = d.Entries.Count;
+        var added = new List<TeamSharedWork>();
+        foreach (var w in s.SharedWork.Values.Where(w => w.Attendees.Contains(me)).OrderBy(w => w.Start))
+        {
+            var key = GuidText.Lower(w.Id);
+            if (done.Contains(key) || s.ProjectOfTask(w.TaskId) is not { } p || s.Access(me, p)?.CanLog() != true
+                || !d.Tasks.Any(t => t.Id == w.TaskId)) continue;
+            done.Add(key);
+            var eid = TeamSharedWork.EntryId(w.Id, me);
+            var slot = TeamState.EntryKey(eid, me);
+            if (s.Entries.ContainsKey(slot) || s.Stamps.ContainsKey("entry:" + slot) || d.Entries.Any(e => e.Id == eid)) continue;
+            d.Entries.Add(new TimeEntry
+            {
+                Id = eid, TaskId = w.TaskId, Start = DateTimeOffset.UnixEpoch.AddSeconds(w.Start), End = DateTimeOffset.UnixEpoch.AddSeconds(w.End),
+                Note = w.Note, MemberId = me, RoleId = s.Assigns.TryGetValue(TeamAssign.Key(p, me), out var a) ? a.RoleId : null,
+            });
+            if (w.Organizer != me) added.Add(w);
+        }
+        State.SharedDone = done.Order(StringComparer.Ordinal).ToList();
+        if (d.Entries.Count != countBefore)
+        {
+            try { store.Save(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { LastError = "Could not save team records: " + e.Message; }
+        }
+        SharedAdded.AddRange(added);
+        if (SharedAdded.Count > 20) SharedAdded.RemoveRange(0, SharedAdded.Count - 20);
+        SaveLocal();
+        return d.Entries.Count != countBefore;
+    }
+
+    /// <summary>Logs work done together, once, for the people chosen (this person always included).</summary>
+    public void LogSharedWork(Guid taskId, DateTimeOffset start, DateTimeOffset end, string note, IEnumerable<Guid> people)
+    {
+        if (Team is not { } s || Me is not { } me || s.ProjectOfTask(taskId) is not { } p || s.Access(me, p)?.CanLog() != true)
+            throw new InvalidOperationException("You can log time only on projects you work on.");
+        var st = Math.Floor(TeamJson.Seconds(start)); var en = Math.Floor(TeamJson.Seconds(end));
+        if (!(en > st)) throw new InvalidOperationException("The end must be after the start.");
+        var w = new TeamSharedWork
+        {
+            TaskId = taskId, Start = st, End = en, Note = note, Organizer = me,
+            Attendees = people.Append(me).Distinct().OrderBy(GuidText.Upper, StringComparer.Ordinal).ToList(),
+        };
+        if (!Write([new Change("shared", GuidText.Lower(w.Id), w.ToJson())]))
+            throw new InvalidOperationException(LastError ?? "The team folder could not be written.");
+        SyncNow();
     }
 
     /// <summary>Set while leaving: this space never syncs again.</summary>

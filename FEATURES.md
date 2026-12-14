@@ -55,6 +55,8 @@ Task tags carry over to sessions. Add session tags for details that apply only t
 - Owner and Admin roles for the team. Manager, Contributor and Viewer for each project. Roles can carry their own hourly rate.
 - Devices are approved by checking a code, and every change is signed. Changes from people without permission are refused.
 - Reports group by role or by source, and lists filter by source (personal or a team).
+- Log shared work (a meeting, an event, an errand) once for everyone on a project or the people chosen; it becomes each person's own entry.
+- Optional: contributors can add tasks to their projects.
 
 ## Decide what to share
 

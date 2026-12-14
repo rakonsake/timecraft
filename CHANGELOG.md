@@ -9,6 +9,9 @@ Team time tracking: a team shares a folder in a cloud drive, and everyone logs t
 - Team dashboard: time by person, role or project for today, this week or this month, who is working now, people × projects, and CSV export. A badge shows join requests.
 - Timers on team tasks record your role, and you can change it in the running timer or the entry editor. Reports group by role or by source, and the entry lists filter by source (personal or a team).
 - Your personal data and personal sync are unchanged: team records are never written to data.json or the personal sync folder. Diary text and ratings never go to the team. Leaving a team can keep a personal copy of your hours.
+- Shared work: log a meeting, an off-site event or an errand once, for everyone on the project or the people you choose. Each person's TimeCraft adds it to their own time; anyone can delete theirs and it does not come back.
+- Team setting: contributors can add tasks to their projects (off by default). Changing and deleting tasks stays with managers.
+- Safety (from ChatGPT's review): a damaged or missing local team copy is rebuilt from the folder without sending deletions; edits that could not be written are kept and sent later; a failed move into a team keeps the project personal; leaving a team stops and sends a running timer first, and kept hours keep their role's rate; team totals count an entry across midnight once.
 - Windows: the same team features, with the team key protected by Windows (DPAPI).
 
 ## 0.9.12 (2026-12-13)

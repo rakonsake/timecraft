@@ -17,7 +17,7 @@ internal static class Dialogs
         return $"{s / 60}:{s % 60:00}";
     }
 
-    static DateTimeOffset Combine(DateTimeOffset date, TimeSpan time)
+    internal static DateTimeOffset Combine(DateTimeOffset date, TimeSpan time)
     {
         var local = DateTime.SpecifyKind(date.Date + new TimeSpan(time.Hours, time.Minutes, 0), DateTimeKind.Unspecified);
         return new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local));

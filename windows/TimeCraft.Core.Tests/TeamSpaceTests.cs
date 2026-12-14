@@ -326,6 +326,69 @@ public class TeamSpaceTests : IDisposable
     }
 
     [Fact]
+    public void Shared_work_is_added_once_for_each_person_and_stays_deleted()
+    {
+        var p = Setup();
+        var nokId = p.Nok.Me!.Value;
+        p.Owner.LogSharedWork(p.Task.Id, At(5000), At(8600), "Off-site event", [nokId]);
+        var w = Assert.Single(p.Owner.Team!.SharedWork.Values);
+        var ownerEntry = TeamSharedWork.EntryId(w.Id, p.Owner.Me!.Value);
+        Assert.Contains(p.OwnerStore.Data.Entries, e => e.Id == ownerEntry && e.Note == "Off-site event");
+        Assert.Empty(p.Owner.SharedAdded);                 // no notice for your own shared work
+
+        Assert.True(p.Nok.SyncNow());
+        var mine = TeamSharedWork.EntryId(w.Id, nokId);
+        var e = Assert.Single(p.NokStore.Data.Entries, x => x.Id == mine);
+        Assert.Equal((At(5000), At(8600), nokId), (e.Start, e.End!.Value, e.MemberId!.Value));
+        Assert.Single(p.Nok.SharedAdded);
+        Assert.True(p.Nok.SyncNow());
+        Assert.Single(p.NokStore.Data.Entries, x => x.Id == mine);
+        p.Owner.SyncNow();
+        Assert.Equal(2, p.Owner.Team!.Entries.Values.Count(x => x.Note == "Off-site event"));
+
+        p.NokStore.Data.Entries.RemoveAll(x => x.Id == mine);
+        p.NokStore.Save();
+        Assert.True(p.Nok.SyncNow());
+        Assert.True(p.Nok.SyncNow());
+        Assert.DoesNotContain(p.NokStore.Data.Entries, x => x.Id == mine);
+        // A second computer of Nok's would not add it again either: the deletion is in the folder.
+        Assert.Contains(Folded(Shared).Stamps.Keys, k => k == "entry:" + TeamState.EntryKey(mine, nokId));
+    }
+
+    [Fact]
+    public void Contributors_add_tasks_only_when_the_team_allows_it()
+    {
+        var p = Setup();
+        var t1 = new TaskItem { Name = "Site visit", ProjectId = p.Project.Id };
+        p.NokStore.Data.Tasks.Add(t1);
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        Assert.False(Folded(Shared).Tasks.ContainsKey(t1.Id));
+        Assert.False(p.Nok.CanAddTasks(p.Project.Id));
+
+        p.Owner.Save(new TeamSettings { Name = "Studio", ContributorsAddTasks = true });
+        p.Nok.SyncNow();
+        Assert.True(p.Nok.CanAddTasks(p.Project.Id));
+        Assert.False(p.Nok.CanChangeTasks(p.Project.Id));
+        var t2 = new TaskItem { Name = "Government office", ProjectId = p.Project.Id };
+        p.NokStore.Data.Tasks.Add(t2);
+        p.NokStore.Data.Tasks.Single(x => x.Id == p.Task.Id).Name = "Renamed by Nok";
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        var s = Folded(Shared);
+        Assert.Equal("Government office", s.Tasks[t2.Id].Name);
+        Assert.Equal("Design", s.Tasks[p.Task.Id].Name);
+        Assert.Equal("Design", p.NokStore.Data.Tasks.Single(x => x.Id == p.Task.Id).Name);
+    }
+
+    [Fact]
+    public void A_shared_entry_id_is_the_same_as_on_the_Mac()
+    {
+        Assert.Equal(Guid.Parse("dbcda4db-6281-4550-a731-b2d6df13dbc9"),
+            TeamSharedWork.EntryId(Guid.Parse("11111111-2222-4333-8444-555555555555"), Guid.Parse("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")));
+    }
+
+    [Fact]
     public void An_owner_leaving_does_not_delete_the_team_records()
     {
         var p = Setup();

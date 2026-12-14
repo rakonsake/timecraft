@@ -147,7 +147,7 @@ public sealed class ProjectsPage : PageBase
         var team = p.TeamId is { } tid ? App.Teams.Space(tid) : null;
         // Team projects: the team's permissions decide; changes made anyway would be undone at the next sync.
         var canChange = p.TeamId is null || team?.CanChangeProjects == true;
-        var canTasks = p.TeamId is null || team?.CanChangeTasks(p.Id) == true;
+        var canTasks = p.TeamId is null || team?.CanAddTasks(p.Id) == true;
         if (canTasks) AddItem(menu, "New task", () => _ = Dialogs.EditTask(null, p.Id));
         if (canChange) AddItem(menu, "Edit project", () => _ = Dialogs.EditProject(p));
         if (team is not null) AddItem(menu, "People on this project…", () => _ = TeamDialogs.ProjectPeople(team, p.Id));
@@ -207,15 +207,18 @@ public sealed class ProjectsPage : PageBase
         var time = Ui.Text(Tr.Format(Tr.TotalSeconds(id)), secondary: true);
         taskTimes[id] = time;
 
+        // Team tasks: only managers change them (contributors may still add tasks if the team allows it).
+        var team = Tr.TeamOfTask(id) is { } tid ? App.Teams.Space(tid) : null;
+        var canEdit = team is null || team.CanChangeTasks(t.ProjectId);
         var menu = new MenuFlyout();
         AddItem(menu, "Add time entry…", () => _ = Dialogs.EditEntry(null, id));
-        AddItem(menu, "Edit task", () => _ = Dialogs.EditTask(t, t.ProjectId));
-        AddItem(menu, t.Completed ? "Mark as not completed" : "Mark as completed", () =>
+        if (canEdit) AddItem(menu, "Edit task", () => _ = Dialogs.EditTask(t, t.ProjectId));
+        if (canEdit) AddItem(menu, t.Completed ? "Mark as not completed" : "Mark as completed", () =>
         {
             if (!t.Completed && Tr.RunningEntry(id) is { } r) App.Timers.Stop(r.Id);
             Tr.Change(_ => t.Completed = !t.Completed);
         });
-        AddItem(menu, "Delete task", async () =>
+        if (canEdit) AddItem(menu, "Delete task", async () =>
         {
             var n = Tr.Data.Entries.Count(e => e.TaskId == id);
             if (await Ui.Confirm("Delete task?", $"\"{t.Name}\" and {Dialogs.Plural(n, "time entry")} are deleted."))
@@ -241,7 +244,7 @@ public sealed class ProjectsPage : PageBase
         g.Children.Add(label);
         g.Children.Add(time);
         g.Children.Add(more);
-        g.DoubleTapped += (_, _) => _ = Dialogs.EditTask(t, t.ProjectId);
+        if (canEdit) g.DoubleTapped += (_, _) => _ = Dialogs.EditTask(t, t.ProjectId);
         return g;
     }
 
