@@ -38,7 +38,7 @@ public sealed class DataStore
         {
             Data = Decode(File.ReadAllBytes(FilePath));
         }
-        catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException)
+        catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException or ArgumentException or InvalidOperationException)
         {
             var aside = Path.Combine(Folder, $"data-unreadable-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}.json");
             try { File.Copy(FilePath, aside, overwrite: false); } catch (IOException) { }
@@ -48,8 +48,12 @@ public sealed class DataStore
         }
     }
 
-    public static AppData Decode(byte[] raw) =>
-        JsonSerializer.Deserialize<AppData>(raw, TcJson.Options) ?? throw new InvalidDataException("data.json is empty");
+    public static AppData Decode(byte[] raw)
+    {
+        var data = JsonSerializer.Deserialize<AppData>(raw, TcJson.Options) ?? throw new InvalidDataException("data.json is empty");
+        CheckNoMissingItems(data);
+        return data;
+    }
 
     public static byte[] Encode(AppData data) => Encoding.UTF8.GetBytes(TcJson.Pretty(data));
 
@@ -75,33 +79,95 @@ public sealed class DataStore
     /// <summary>The newest data.json layout this build understands.</summary>
     public const int SupportedVersion = 1;
 
-    static readonly string[] RequiredLists = ["clients", "projects", "tasks", "entries"];
+    const string NotOurs = "This file is not a TimeCraft backup. Choose a data.json or a file from the Backups folder.";
+
+    /// <summary>
+    /// What every record in a real data.json has. The Mac refuses tasks and entries without these;
+    /// clients, projects and focus intervals always have an id because both apps always write one.
+    /// </summary>
+    static readonly (string List, string[] Uuids, string[] Strings, string[] Dates)[] Shape =
+    [
+        ("clients", ["id"], ["name"], []),
+        ("projects", ["id"], ["name"], []),
+        ("tasks", ["id", "projectID"], [], []),
+        ("entries", ["id", "taskID"], [], ["start"]),
+        ("focusIntervals", ["id"], [], ["start"]),
+    ];
+
+    /// <summary>Restore is stricter than loading: explicit nulls and repeated keys are refused, not tolerated.</summary>
+    static readonly JsonSerializerOptions StrictOptions = new(TcJson.Options)
+    {
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
+    };
 
     /// <summary>
     /// Reads a file the person picked to restore and checks that it is a TimeCraft data file
-    /// (Mac or Windows), so that an unrelated JSON file can never replace their data.
-    /// A real data.json always has "version" and the clients/projects/tasks/entries lists.
+    /// (Mac or Windows), so that an unrelated or damaged JSON file can never replace their data.
+    /// Throws <see cref="InvalidDataException"/> with a message for the person; changes nothing.
     /// </summary>
     public static AppData ReadBackup(byte[] raw)
     {
-        const string notOurs = "This file is not a TimeCraft backup. Choose a data.json or a file from the Backups folder.";
-        System.Text.Json.Nodes.JsonNode? root;
-        try { root = System.Text.Json.Nodes.JsonNode.Parse(raw, documentOptions: new JsonDocumentOptions { AllowTrailingCommas = false }); }
-        catch (JsonException) { throw new InvalidDataException(notOurs); }
-        if (root is not System.Text.Json.Nodes.JsonObject obj) throw new InvalidDataException(notOurs);
-        if (!obj.TryGetPropertyValue("version", out var v) || v is not System.Text.Json.Nodes.JsonValue vv || !vv.TryGetValue<int>(out var version) || version < 1)
-            throw new InvalidDataException(notOurs);
-        foreach (var key in RequiredLists)
-            if (!obj.TryGetPropertyValue(key, out var list) || list is not System.Text.Json.Nodes.JsonArray)
-                throw new InvalidDataException(notOurs);
-        if (obj.TryGetPropertyValue("settings", out var settings) && settings is not null and not System.Text.Json.Nodes.JsonObject)
-            throw new InvalidDataException(notOurs);
-        if (version > SupportedVersion)
-            throw new InvalidDataException("This backup was made by a newer TimeCraft. Update TimeCraft, then restore it.");
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(raw, new JsonDocumentOptions { AllowDuplicateProperties = false }); }
+        catch (Exception e) when (e is JsonException or ArgumentException) { throw new InvalidDataException(NotOurs); }
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number
+                || !v.TryGetInt32(out var version) || version < 1)
+                throw new InvalidDataException(NotOurs);
+            foreach (var key in new[] { "clients", "projects", "tasks", "entries" })
+                if (!root.TryGetProperty(key, out var list) || list.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException(NotOurs);
+            if (root.TryGetProperty("settings", out var settings) && settings.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException(NotOurs);
+            if (version > SupportedVersion)
+                throw new InvalidDataException("This backup was made by a newer TimeCraft. Update TimeCraft, then restore it.");
+            foreach (var (name, uuids, strings, dates) in Shape)
+            {
+                if (!root.TryGetProperty(name, out var list)) continue; // focusIntervals is optional
+                if (list.ValueKind != JsonValueKind.Array) throw Damaged($"\"{name}\" is not a list");
+                var seen = new HashSet<Guid>();
+                var i = 0;
+                foreach (var item in list.EnumerateArray())
+                {
+                    var where = $"{name} item {i + 1}";
+                    if (item.ValueKind != JsonValueKind.Object) throw Damaged($"{where} is empty or not a record");
+                    foreach (var key in uuids)
+                        if (!item.TryGetProperty(key, out var id) || id.ValueKind != JsonValueKind.String || !Guid.TryParse(id.GetString(), out var g))
+                            throw Damaged($"{where} has no valid \"{key}\"");
+                        else if (key == "id" && !seen.Add(g))
+                            throw Damaged($"{where} repeats the id {g.ToString().ToUpperInvariant()}");
+                    foreach (var key in strings)
+                        if (!item.TryGetProperty(key, out var str) || str.ValueKind != JsonValueKind.String)
+                            throw Damaged($"{where} has no \"{key}\"");
+                    foreach (var key in dates)
+                        if (!item.TryGetProperty(key, out var d) || d.ValueKind != JsonValueKind.String)
+                            throw Damaged($"{where} has no \"{key}\" date");
+                    i++;
+                }
+            }
+        }
         AppData data;
-        try { data = Decode(raw); }
-        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { throw new InvalidDataException("This TimeCraft backup is damaged and can't be read: " + e.Message); }
+        try { data = JsonSerializer.Deserialize<AppData>(raw, StrictOptions) ?? throw Damaged("it is empty"); }
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException)
+        {
+            throw Damaged(e.Message);
+        }
+        CheckNoMissingItems(data);
         return data;
+    }
+
+    static InvalidDataException Damaged(string why) => new("This TimeCraft backup is damaged and can't be restored: " + why + ".");
+
+    /// <summary>A null in a list would crash the app later; such a file is treated as unreadable.</summary>
+    static void CheckNoMissingItems(AppData d)
+    {
+        if (d.Clients.Contains(null!) || d.Projects.Contains(null!) || d.Tasks.Contains(null!)
+            || d.Entries.Contains(null!) || d.FocusIntervals.Contains(null!) || d.Settings is null)
+            throw new InvalidDataException("The data file has an empty record in one of its lists.");
     }
 
     public static AppData ReadBackup(string path) => ReadBackup(File.ReadAllBytes(path));

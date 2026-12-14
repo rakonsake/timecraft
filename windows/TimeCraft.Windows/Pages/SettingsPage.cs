@@ -256,7 +256,7 @@ public sealed class SettingsPage(MainWindow window) : PageBase
             App.Restore(path);
             await Ui.Info("Restored", "Your data was restored.");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException or ArgumentException)
         {
             await Ui.Info("Could not restore", e.Message);
         }

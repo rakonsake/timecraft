@@ -41,6 +41,60 @@ public class RestoreTests
         Assert.Empty(Directory.GetFiles(store.BackupsFolder)); // nothing touched, not even a backup
     }
 
+    const string Empty = "\"projects\":[],\"tasks\":[],\"entries\":[]";
+    const string Uuid = "11111111-2222-3333-4444-555555555555";
+
+    // ChatGPT's second review of 3522a71: null items, items without ids, repeated keys.
+    [Theory]
+    [InlineData("{\"version\":1,\"clients\":[null]," + Empty + "}")]
+    [InlineData("{\"version\":1,\"clients\":[{}]," + Empty + "}")]
+    [InlineData("{\"version\":1,\"clients\":[{\"name\":\"A\"}]," + Empty + "}")]
+    [InlineData("{\"version\":1,\"clients\":[{\"id\":\"" + Uuid + "\"}]," + Empty + "}")]
+    [InlineData("{\"version\":1,\"clients\":[{\"id\":\"" + Uuid + "\",\"name\":null}]," + Empty + "}")]
+    [InlineData("{\"version\":1,\"clients\":[{\"id\":\"" + Uuid + "\",\"name\":\"A\"},{\"id\":\"" + Uuid + "\",\"name\":\"B\"}]," + Empty + "}")]
+    [InlineData("{\"version\":1,\"clients\":[{\"id\":\"" + Uuid + "\",\"name\":\"A\",\"name\":\"B\"}]," + Empty + "}")]
+    [InlineData("{\"version\":1,\"clients\":[1]," + Empty + "}")]
+    [InlineData("{\"version\":1,\"clients\":[],\"projects\":[null],\"tasks\":[],\"entries\":[]}")]
+    [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[{\"id\":\"" + Uuid + "\"}],\"entries\":[]}")]
+    [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[],\"entries\":[{\"id\":\"" + Uuid + "\",\"taskID\":\"" + Uuid + "\"}]}")]
+    [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[],\"entries\":[{\"id\":\"" + Uuid + "\",\"taskID\":\"" + Uuid + "\",\"start\":\"2026-12-14T08:00:00Z\",\"tags\":null}]}")]
+    [InlineData("{\"version\":1,\"clients\":[]," + Empty + ",\"focusIntervals\":[null]}")]
+    [InlineData("{\"version\":1,\"clients\":[]," + Empty + ",\"settings\":{\"a\":1,\"a\":2}}")]
+    public void Restore_refuses_damaged_records(string json)
+    {
+        using var tmp = new Fixtures.TempDir();
+        var store = StoreWithOneClient(tmp);
+        var before = File.ReadAllBytes(store.FilePath);
+        var file = Path.Combine(tmp.Path, "damaged.json");
+        File.WriteAllText(file, json);
+
+        var e = Assert.Throws<InvalidDataException>(() => store.Restore(file));
+
+        Assert.Contains("TimeCraft backup", e.Message);
+        Assert.Single(store.Data.Clients);
+        Assert.Equal(before, File.ReadAllBytes(store.FilePath));
+        Assert.Empty(Directory.GetFiles(store.BackupsFolder));
+    }
+
+    [Fact]
+    public void Repeated_top_level_keys_are_refused()
+    {
+        var e = Assert.Throws<InvalidDataException>(() => DataStore.ReadBackup(Encoding.UTF8.GetBytes(
+            "{\"version\":1,\"version\":1,\"clients\":[]," + Empty + "}")));
+        Assert.Contains("not a TimeCraft backup", e.Message);
+    }
+
+    [Fact]
+    public void A_data_file_with_a_null_record_loads_as_unreadable_instead_of_crashing_later()
+    {
+        using var tmp = new Fixtures.TempDir();
+        File.WriteAllText(Path.Combine(tmp.Path, "data.json"), "{\"version\":1,\"clients\":[null]," + Empty + "}");
+        var store = new DataStore(tmp.Path);
+        store.Load();
+        Assert.True(store.LoadFailed);
+        Assert.Empty(store.Data.Clients);
+    }
+
     [Fact]
     public void Restore_refuses_a_backup_from_a_newer_TimeCraft()
     {
@@ -61,7 +115,7 @@ public class RestoreTests
         using var tmp = new Fixtures.TempDir();
         var store = StoreWithOneClient(tmp);
         var file = Path.Combine(tmp.Path, "damaged.json");
-        File.WriteAllText(file, "{\"version\":1,\"clients\":[{\"id\":\"not-a-uuid\"}],\"projects\":[],\"tasks\":[],\"entries\":[]}");
+        File.WriteAllText(file, "{\"version\":1,\"clients\":[{\"id\":\"not-a-uuid\",\"name\":\"A\"}],\"projects\":[],\"tasks\":[],\"entries\":[]}");
 
         Assert.Throws<InvalidDataException>(() => store.Restore(file));
         Assert.Single(store.Data.Clients);
