@@ -56,13 +56,13 @@ public sealed class SettingsPage(MainWindow window) : PageBase
         currency.LostFocus += (_, _) => { if (currency.Text.Trim().Length == 3 && currency.Text.Trim().ToUpperInvariant() != Tr.Settings.CurrencyCode) Set(x => x.CurrencyCode = currency.Text); };
         return Ui.Card(Ui.Col(
             Ui.Labeled("Currency (ISO code)", currency),
-            Ui.Labeled("Time format", Ui.Combo([(TimeFormat.HoursMinutes, "Hours:Minutes (8:02)"), (TimeFormat.Decimal, "Decimal (8.03 h)")], s.TimeFormat, v => Set(x => x.TimeFormat = v))),
+            Ui.Labeled("Time format", Ui.Combo(new[] { (TimeFormat.HoursMinutes, "Hours:Minutes (8:02)"), (TimeFormat.Decimal, "Decimal (8.03 h)") }, s.TimeFormat, v => Set(x => x.TimeFormat = v))),
             Ui.Labeled("Working day (hours)", Ui.Number(s.WorkingDayHours, 1, 24, v => Set(x => x.WorkingDayHours = v), 0.5)),
             Ui.Labeled("Show revenue", Ui.Toggle(s.ShowRevenue, v => Set(x => x.ShowRevenue = v))),
             Ui.Labeled("Several timers at once", Ui.Toggle(s.AllowSimultaneousTimers, v => Set(x => x.AllowSimultaneousTimers = v))),
             Ui.Labeled("Discard recordings shorter than (seconds)", Ui.Number(s.IgnoreShorterThanSeconds, 0, 3600, v => Set(x => x.IgnoreShorterThanSeconds = (int)v), 5)),
             Ui.Labeled("Ask about idle time after (minutes, 0 = never)", Ui.Number(s.IdleTimeoutMinutes, 0, 240, v => Set(x => x.IdleTimeoutMinutes = (int)v))),
-            Ui.Labeled("Diary prompt", Ui.Combo([(DiaryPromptMode.Always, "After every recording"), (DiaryPromptMode.Over5, "For recordings over 5 minutes"), (DiaryPromptMode.Over15, "For recordings over 15 minutes"), (DiaryPromptMode.Never, "Never")], s.DiaryPrompt, v => Set(x => x.DiaryPrompt = v), 280)),
+            Ui.Labeled("Diary prompt", Ui.Combo(new[] { (DiaryPromptMode.Always, "After every recording"), (DiaryPromptMode.Over5, "For recordings over 5 minutes"), (DiaryPromptMode.Over15, "For recordings over 15 minutes"), (DiaryPromptMode.Never, "Never") }, s.DiaryPrompt, v => Set(x => x.DiaryPrompt = v), 280)),
             Ui.Labeled("Hotkey Ctrl+Alt+Shift+T", Ui.Toggle(s.HotkeyEnabled, v => { Set(x => x.HotkeyEnabled = v); window.ApplyHotkey(); }, "Stops the timer or restarts the last task", "Off")),
             Ui.Labeled("Tray tooltip", Ui.Col(
                 Ui.Check("Running time", s.MenuShowRunningTime, v => Set(x => x.MenuShowRunningTime = v)),

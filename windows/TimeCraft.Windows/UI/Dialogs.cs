@@ -340,7 +340,7 @@ internal static class Dialogs
             mappingPanel.Children.Add(Ui.Labeled(hasHeader ? header[col] : $"Column {col + 1} ({sample})",
                 Ui.Combo(fields, mapping[col], v => { mapping[col] = v; UpdatePreview(); }), 200));
         }
-        var orderBox = Ui.Combo([(DateOrder.Ymd, "Year-Month-Day"), (DateOrder.Dmy, "Day/Month/Year"), (DateOrder.Mdy, "Month/Day/Year")], order, v => { order = v; UpdatePreview(); });
+        var orderBox = Ui.Combo(new[] { (DateOrder.Ymd, "Year-Month-Day"), (DateOrder.Dmy, "Day/Month/Year"), (DateOrder.Mdy, "Month/Day/Year") }, order, v => { order = v; UpdatePreview(); });
         var headerBox = Ui.Check("First row is a header", hasHeader, v => { hasHeader = v; UpdatePreview(); });
         UpdatePreview();
         var content = Ui.Col(
