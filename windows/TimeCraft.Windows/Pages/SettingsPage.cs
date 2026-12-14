@@ -237,10 +237,21 @@ public sealed class SettingsPage(MainWindow window) : PageBase
 
     async Task Restore(string path)
     {
-        if (!await Ui.Confirm("Restore this backup?", "Your current data is backed up first, then replaced by this copy. Running timers stop.", "Restore")) return;
+        AppData backup;
         try
         {
-            DataStore.Decode(await File.ReadAllBytesAsync(path)); // check it reads before touching anything
+            backup = DataStore.ReadBackup(await File.ReadAllBytesAsync(path)); // check it is ours before touching anything
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            await Ui.Info("Could not restore", e.Message);
+            return;
+        }
+        var summary = $"This backup has {Dialogs.Plural(backup.Clients.Count, "client")}, {Dialogs.Plural(backup.Projects.Count, "project")}, " +
+                      $"{Dialogs.Plural(backup.Tasks.Count, "task")} and {Dialogs.Plural(backup.Entries.Count, "time entry", "time entries")}.";
+        if (!await Ui.Confirm("Restore this backup?", summary + " Your current data is backed up first, then replaced by this copy. Running timers stop.", "Restore")) return;
+        try
+        {
             if (!Tr.ReadOnly) { App.Timers.StopAll(); App.SaveNow(); }
             App.Restore(path);
             await Ui.Info("Restored", "Your data was restored.");

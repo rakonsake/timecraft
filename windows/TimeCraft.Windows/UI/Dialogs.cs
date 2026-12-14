@@ -364,4 +364,5 @@ internal static class Dialogs
     }
 
     public static string Plural(int n, string word) => n.ToString(CultureInfo.CurrentCulture) + " " + word + (n == 1 ? "" : "s");
+    public static string Plural(int n, string one, string many) => n.ToString(CultureInfo.CurrentCulture) + " " + (n == 1 ? one : many);
 }

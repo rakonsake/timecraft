@@ -72,9 +72,43 @@ public sealed class DataStore
         return dest;
     }
 
+    /// <summary>The newest data.json layout this build understands.</summary>
+    public const int SupportedVersion = 1;
+
+    static readonly string[] RequiredLists = ["clients", "projects", "tasks", "entries"];
+
+    /// <summary>
+    /// Reads a file the person picked to restore and checks that it is a TimeCraft data file
+    /// (Mac or Windows), so that an unrelated JSON file can never replace their data.
+    /// A real data.json always has "version" and the clients/projects/tasks/entries lists.
+    /// </summary>
+    public static AppData ReadBackup(byte[] raw)
+    {
+        const string notOurs = "This file is not a TimeCraft backup. Choose a data.json or a file from the Backups folder.";
+        System.Text.Json.Nodes.JsonNode? root;
+        try { root = System.Text.Json.Nodes.JsonNode.Parse(raw, documentOptions: new JsonDocumentOptions { AllowTrailingCommas = false }); }
+        catch (JsonException) { throw new InvalidDataException(notOurs); }
+        if (root is not System.Text.Json.Nodes.JsonObject obj) throw new InvalidDataException(notOurs);
+        if (!obj.TryGetPropertyValue("version", out var v) || v is not System.Text.Json.Nodes.JsonValue vv || !vv.TryGetValue<int>(out var version) || version < 1)
+            throw new InvalidDataException(notOurs);
+        foreach (var key in RequiredLists)
+            if (!obj.TryGetPropertyValue(key, out var list) || list is not System.Text.Json.Nodes.JsonArray)
+                throw new InvalidDataException(notOurs);
+        if (obj.TryGetPropertyValue("settings", out var settings) && settings is not null and not System.Text.Json.Nodes.JsonObject)
+            throw new InvalidDataException(notOurs);
+        if (version > SupportedVersion)
+            throw new InvalidDataException("This backup was made by a newer TimeCraft. Update TimeCraft, then restore it.");
+        AppData data;
+        try { data = Decode(raw); }
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { throw new InvalidDataException("This TimeCraft backup is damaged and can't be read: " + e.Message); }
+        return data;
+    }
+
+    public static AppData ReadBackup(string path) => ReadBackup(File.ReadAllBytes(path));
+
     public void Restore(string path)
     {
-        var restored = Decode(File.ReadAllBytes(path));
+        var restored = ReadBackup(path);
         if (!LoadFailed) BackupNow();
         LoadFailed = false;
         LoadError = null;
