@@ -7,6 +7,14 @@ From the independent review of 0.9.11.
 - Attachments: a gap in pre-0.9.11 history is timed from when this Mac first sees it, not from the age of the versions, so old versions seen for the first time still wait. When the wait ends without the missing version, the newest version wins, and an older version is never brought back over a newer removal: it stays in the sync folder and is reported.
 - 1 new regression check covering both cases.
 
+## Windows 0.1.0 (2026-12-14)
+
+- First Windows desktop preview with WinUI 3, tray controls, a global timer shortcut, idle handling, sign-in launch, and text preferences.
+- Track projects, budgets, rates, tags, and billing. Record diary entries and ratings, use Focus presets, and review time by day or category.
+- Import CSV with column mapping and export entries or summaries. Restore local JSON snapshots.
+- Sync personal records with macOS through a shared folder. Editing a note preserves the recorded seconds when the times are unchanged.
+- The project team reported that all six manual OneDrive record sync checks (T1–T6) passed between Windows and macOS. This covers personal records only. The [Windows guide](docs/WINDOWS.md) explains the setup and limitations.
+
 ## 0.9.11 (2026-12-13)
 From the independent review of 0.9.10. Attachment sync now keeps each document's history, so the order in which a cloud service delivers files no longer matters.
 

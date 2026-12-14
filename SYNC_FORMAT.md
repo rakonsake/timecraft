@@ -2,6 +2,8 @@
 
 TimeCraft uses separate mechanisms for records and session documents. The version 1 record logs below are readable JSON. Encrypted document revisions live in a separate directory.
 
+Windows 0.1.0 and macOS 0.9.12 support personal record sync. The Windows Core tests cover attachment encryption, but the Windows app does not exchange documents. See the [PC and Mac setup guide](docs/WINDOWS.md#sync-a-pc-and-mac).
+
 ## Folder
 
 The user picks a folder in a cloud drive. TimeCraft uses `TimeCraft Sync/` inside it (or the picked folder itself if it is named that or already holds `.jsonl` files).

@@ -1,4 +1,4 @@
-TimeCraft for Windows 0.1.0
+TimeCraft for Windows (x64)
 ===========================
 
 Install
@@ -6,8 +6,8 @@ Install
    %LOCALAPPDATA%\Programs\TimeCraft
 2. Run TimeCraft.exe. Nothing else needs to be installed (the .NET and
    Windows App SDK runtimes are included).
-3. Windows may show "Windows protected your PC" because the app is not
-   signed yet: choose "More info", then "Run anyway".
+3. This preview is unsigned. Check the source and SHA-256 before running.
+   See https://github.com/rakonsake/timecraft/blob/main/docs/WINDOWS.md
 
 Your data
 - Stored in %LOCALAPPDATA%\TimeCraft\data.json, in the same format as
@@ -25,5 +25,9 @@ Use
 Sync
 - Off until you turn it on in Settings > Sync. Test it with sample data
   before using it with your real data.
+
+- Personal records can sync between a Windows PC and a Mac. Work notes
+  are readable in the logs. Check diary sharing on each device.
+- Encrypted attachment exchange is currently available on Mac only.
 
 Source: https://github.com/rakonsake/timecraft

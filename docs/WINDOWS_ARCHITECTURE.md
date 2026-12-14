@@ -1,12 +1,12 @@
 # TimeCraft for Windows: architecture
 
-Status: Core 0.1.0 in progress (branch `windows/core-0.1`). macOS stays on its own version line (0.9.12 when this was written). Agreed with the maintainer and reviewed by ChatGPT/Codex on 2026-12-14.
+Windows 0.1.0 is on `main` alongside macOS 0.9.12. See the [Windows user guide](WINDOWS.md) for installation and the [feature comparison](../FEATURES.md) for platform differences.
 
 ## Goals
 
 - A native Windows app (C#, .NET 10 LTS, WinUI 3 / Windows App SDK) that shares data with the Mac app through the existing sync folder.
-- The same data model, the same sync format ([SYNC_FORMAT.md](../SYNC_FORMAT.md)) and the same attachment encryption as macOS, from the first release. No Windows-only dialect.
-- Windows 0.1: core tracking (clients, projects, tasks, entries, timer), tray icon, global hotkey, idle detection, and record sync through a local OneDrive folder. Diary, Focus, reports and encrypted attachments follow.
+- Share record formats and compatibility tests. The Core implements attachment cryptography for interoperability tests. The Windows desktop app does not yet exchange attachments.
+- Windows 0.1.0 includes tracking, tray controls, a global hotkey, idle detection, record sync, Diary, Focus, reports, CSV import, and CSV/JSON exports.
 
 ## Repository layout
 
@@ -15,14 +15,14 @@ windows/
   TimeCraft.slnx
   TimeCraft.Core/          platform-neutral library (net10.0): models, store, record sync, crypto, bplist
   TimeCraft.Core.Tests/    xUnit tests, including compatibility tests against shared/fixtures
-  TimeCraft.Windows/       WinUI 3 app (later; builds only on Windows)
+  TimeCraft.Windows/       WinUI 3 desktop app for Windows
   tools/cross_check.py     opens Core output with an independent implementation
 shared/fixtures/
   windows-review-0.9.12/   files produced by the real macOS 0.9.12 code (public test data only)
 .github/workflows/windows.yml
 ```
 
-Core has no Windows APIs, so its tests run on Linux, macOS and Windows. Tray, hotkey, startup, idle and credential storage live in `TimeCraft.Windows` behind small interfaces.
+Core has no Windows APIs, so its tests run on Linux, macOS and Windows. Tray, hotkey, startup and idle detection live in `TimeCraft.Windows` behind small interfaces.
 
 ## Data
 
@@ -55,8 +55,8 @@ Same layout as `AttachmentSync.swift`:
 - File: ASCII `TCF1` + nonce (12) + ciphertext + tag (16), AES-256-GCM. AAD = `TCF1` + upper-case hyphenated entry UUID.
 - Plaintext: Apple binary property list (`bplist00`) with `name`, `bytes`, optional `deleted`, optional `edges` (`[[revision, parent], …]`).
 - File name `<nameTag>-<ms>-<revision>-<parent>.tcf`; nameTag = first 16 bytes of HMAC-SHA256(key, `UUID/name`) as lower-case hex. Always `/`, never `\`. NFC and NFD spellings are different names.
-- Windows stores the key in Credential Manager (the Mac uses the Keychain).
-- Names Windows cannot store (reserved names, `<>:"/\|?*`, trailing dot or space, case collisions) are reported, never silently renamed, overwritten or deleted. The logical name stays separate from the on-disk path.
+- Planned for attachment exchange on Windows: store the derived key in Credential Manager. The Mac uses Keychain.
+- The Core checks Windows filename constraints and collisions. User-facing handling is pending.
 
 The `.tcvault` transfer format (TC01) is separate and comes later.
 
@@ -65,13 +65,13 @@ The `.tcvault` transfer format (TC01) is separate and comes later.
 1. `TimeCraft.Core.Tests` reads the macOS fixtures: `data.json` load and lossless round trip, unknown fields, record bytes identical to the Mac's lines, joining the Mac folder, diary rules, line format, partial lines, the mass-deletion cases 20/30, 21/42, 21/41, an unreadable store, the key verifier and a wrong passphrase, all three `.tcf` revisions (names, bytes, removal, edges, name tags), tampering, Windows file names (reserved and console device names, case and NFC/NFD collisions), backup names under th-TH/ar-SA/fa-IR calendars, LF line endings, and a log that starts with a BOM.
    The fixture `.tcf` files are stored under short names (`tcf/NAMES.txt` maps them) because their real paths pass the 260-character limit in a Windows clone; CI fails if any repository path exceeds 120 characters.
 2. Windows → other implementations: with `TC_EXPORT_DIR` set, the tests write a `.tcf`, its name tag and a bplist; `tools/cross_check.py` opens them with Python `cryptography` and `plistlib`. Next step: the macOS CI job opens the same files with the unmodified Swift code.
-3. Real data never touches sync until both directions pass. The fixture passphrase and salt are public and must never be reused.
+3. The project team reported six successful manual OneDrive record sync checks on a Mac and a Windows PC. These checks did not cover attachment exchange. Fixture credentials are public and must never be reused.
 
 ## Delivery
 
 - GitHub Actions runs Core tests on `windows-latest` and `ubuntu-latest`. WinUI builds only on Windows runners.
-- Releases: self-contained unpackaged ZIP (`WindowsAppSDKSelfContained`, `SelfContained`), tested on a clean Windows machine without developer tools before it is promised. Code signing later.
-- Startup via the `HKCU\…\Run` key, idle via `GetLastInputInfo`, hotkey via `RegisterHotKey` (default Ctrl+Alt+Shift+T), tray via H.NotifyIcon.WinUI, charts via LiveCharts2.
+- The Windows job publishes an unsigned, self-contained x64 ZIP as a workflow artifact after a smoke test. A clean-machine installation test is separate.
+- The app uses the Windows Run key for sign-in launch, GetLastInputInfo for idle detection, RegisterHotKey for Ctrl+Alt+Shift+T, native tray integration, and WinUI controls for report charts.
 
 ## Roles
 
@@ -87,4 +87,4 @@ Claude is lead developer (code, build, tests, PRs). ChatGPT/Codex reviews each P
 | 4 | Name tag, Thai, NFC/NFD, reserved names, case collisions, trailing dots | Done for checks; reporting UI later |
 | 5 | Attachment exchange: ancestry, late revisions, offline dual edits, 3-day gap, interrupted writes | Not started (next Core step) |
 | 6 | Swift decoders verify Windows output in CI; adapters; clean-VM deployment | Python check done; Swift CI next |
-| 7 | Parity tracking: backups, .tcvault, attachments, PDF, accessibility, Thai dates | Tracked here |
+| 7 | Backup and restore, Buddhist Era CSV dates | Implemented. See the [platform comparison](../FEATURES.md) for remaining differences. |

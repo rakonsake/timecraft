@@ -12,14 +12,14 @@ body:
     id: version
     attributes:
       label: TimeCraft version or commit
-      placeholder: "0.9.12"
+      placeholder: "Windows 0.1.0 or macOS 0.9.12"
     validations:
       required: true
   - type: input
-    id: macos
+    id: platform
     attributes:
-      label: macOS version and processor
-      placeholder: "macOS 15.6, Apple silicon"
+      label: Operating system version and processor
+      placeholder: "Windows 11 x64 or macOS 15.6 on Apple silicon"
     validations:
       required: true
   - type: textarea
@@ -49,4 +49,4 @@ body:
     id: sync
     attributes:
       label: Sync details, if applicable
-      description: Give the provider, device versions, order of changes on Mac A and Mac B, and whether each was online. Omit real names and paths.
+      description: Give the provider, device versions, order of changes on device A and device B, and whether each was online. Omit real names and paths.
