@@ -23,7 +23,6 @@ public class RestoreTests
     [InlineData("{\"version\":1}")]
     [InlineData("{\"version\":\"1\",\"clients\":[],\"projects\":[],\"tasks\":[],\"entries\":[]}")]
     [InlineData("{\"version\":1,\"clients\":{},\"projects\":[],\"tasks\":[],\"entries\":[]}")]
-    [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[],\"entries\":[],\"settings\":[]}")]
     [InlineData("not json at all")]
     public void Restore_refuses_files_that_are_not_TimeCraft_data(string json)
     {
@@ -59,6 +58,7 @@ public class RestoreTests
     [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[],\"entries\":[{\"id\":\"" + Uuid + "\",\"taskID\":\"" + Uuid + "\"}]}")]
     [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[],\"entries\":[{\"id\":\"" + Uuid + "\",\"taskID\":\"" + Uuid + "\",\"start\":\"2026-12-14T08:00:00Z\",\"tags\":null}]}")]
     [InlineData("{\"version\":1,\"clients\":[]," + Empty + ",\"focusIntervals\":[null]}")]
+    [InlineData("{\"version\":1,\"clients\":[]," + Empty + ",\"settings\":[]}")]
     [InlineData("{\"version\":1,\"clients\":[]," + Empty + ",\"settings\":{\"a\":1,\"a\":2}}")]
     public void Restore_refuses_damaged_records(string json)
     {
@@ -74,6 +74,32 @@ public class RestoreTests
         Assert.Single(store.Data.Clients);
         Assert.Equal(before, File.ReadAllBytes(store.FilePath));
         Assert.Empty(Directory.GetFiles(store.BackupsFolder));
+    }
+
+    // ChatGPT's third review (c02f512): a whole list set to null crashed on launch; tags: [null] got through Restore.
+    [Fact]
+    public void A_data_file_whose_list_is_null_loads_read_only_with_a_copy_kept()
+    {
+        using var tmp = new Fixtures.TempDir();
+        var raw = "{\"version\":1,\"clients\":null," + Empty + "}";
+        File.WriteAllText(Path.Combine(tmp.Path, "data.json"), raw);
+        var store = new DataStore(tmp.Path);
+        store.Load();
+        Assert.True(store.LoadFailed);
+        Assert.Contains("\"clients\" is not a list", store.LoadError);
+        Assert.Single(Directory.GetFiles(tmp.Path, "data-unreadable-*.json"));
+        Assert.Equal(raw, File.ReadAllText(Path.Combine(tmp.Path, "data.json")));
+        Assert.Throws<InvalidOperationException>(store.Save);
+    }
+
+    [Theory]
+    [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[{\"id\":\"" + Uuid + "\",\"projectID\":\"" + Uuid + "\",\"tags\":[null]}],\"entries\":[]}")]
+    [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[],\"entries\":[{\"id\":\"" + Uuid + "\",\"taskID\":\"" + Uuid + "\",\"start\":\"2026-12-14T08:00:00Z\",\"tags\":[null]}]}")]
+    [InlineData("{\"version\":1,\"clients\":[],\"projects\":[],\"tasks\":[],\"entries\":[],\"focusIntervals\":[{\"id\":\"" + Uuid + "\",\"start\":\"2026-12-14T08:00:00Z\",\"entryIDs\":[null]}]}")]
+    public void Lists_inside_records_refuse_null_members(string json)
+    {
+        var e = Assert.Throws<InvalidDataException>(() => DataStore.ReadBackup(Encoding.UTF8.GetBytes(json)));
+        Assert.Contains("damaged", e.Message);
     }
 
     [Fact]

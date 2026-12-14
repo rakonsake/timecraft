@@ -106,6 +106,9 @@ public sealed class FocusSettings(JsonObject o)
     static int Int(JsonObject obj, string key, int fallback) =>
         obj[key] is JsonValue v && (v.TryGetValue<int>(out var i) ? (int?)i : v.TryGetValue<double>(out var d) ? (int)d : null) is { } r ? r : fallback;
 
+    /// <summary>The text of a JSON string value; null for anything else (settings are never trusted to have the right types).</summary>
+    static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
     public bool Enabled { get => Get("enabled", true, o); set => o["enabled"] = value; }
     public bool FocusOnStart { get => Get("focusOnStart", false, o); set => o["focusOnStart"] = value; }
     public int DailyTarget { get => Int(o, "dailyTarget", 8); set => o["dailyTarget"] = value; }
@@ -128,11 +131,11 @@ public sealed class FocusSettings(JsonObject o)
             if (o["presets"] is JsonArray arr)
                 foreach (var n in arr)
                 {
-                    if (n is not JsonObject p || !Guid.TryParse((string?)p["id"], out var id)) continue;
+                    if (n is not JsonObject p || !Guid.TryParse(Str(p["id"]), out var id)) continue;
                     list.Add(new FocusPreset
                     {
                         Id = id,
-                        Name = (string?)p["name"] ?? "Preset",
+                        Name = Str(p["name"]) ?? "Preset",
                         WorkMinutes = Int(p, "workMinutes", 25),
                         ShortBreakMinutes = Int(p, "shortBreakMinutes", 5),
                         LongBreakMinutes = Int(p, "longBreakMinutes", 15),

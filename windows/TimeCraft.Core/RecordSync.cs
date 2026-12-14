@@ -303,18 +303,13 @@ public sealed class RecordSync
             if (chunk is null) continue;
             foreach (var raw in SplitLines(chunk))
             {
-                JsonObject? obj;
-                try { obj = JsonNode.Parse(raw.TrimStart('\uFEFF')) as JsonObject; } catch (JsonException) { continue; }
-                if (obj is null) continue;
-                if (obj.ContainsKey("hdr"))
+                if (ReadLine(raw) is not { } line) continue; // a damaged or foreign line is skipped, never fatal
+                if (line.Header is { } deviceName)
                 {
-                    state.DeviceNames[device] = (string?)obj["n"] ?? device;
+                    state.DeviceNames[device] = deviceName.Length > 0 ? deviceName : device;
                     continue;
                 }
-                if (obj["k"]?.GetValue<string>() is not { } kind || obj["id"]?.GetValue<string>() is not { } id ||
-                    obj["d"]?.GetValue<string>() is not { } d || obj["t"] is not JsonValue tv || !tv.TryGetValue<double>(out var t))
-                    continue;
-                var del = obj["del"] is JsonValue dv && dv.TryGetValue<bool>(out var b) && b;
+                var (kind, id, d, t, del, recObj) = (line.Kind!, line.Id!, line.Device!, line.T, line.Del, line.Rec);
                 var key = kind + ":" + id;
                 var incoming = new Stamp { T = t, D = d, Del = del };
                 if (state.Stamps.TryGetValue(key, out var cur) && !incoming.IsNewerThan(cur)) continue;
@@ -328,8 +323,7 @@ public sealed class RecordSync
                 }
                 else
                 {
-                    if (obj["rec"] is not JsonObject rec || (string?)rec["id"] is not { } recId ||
-                        !string.Equals(recId, id, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (recObj is not { } rec) continue;
                     var before = unsent.Contains(key) ? Records(data, state.ShareDiary).FirstOrDefault(r => r.Key == key)?.Json : null;
                     var json = Put(kind, rec, data, state.ShareDiary);
                     if (json is null) continue;
@@ -423,20 +417,67 @@ public sealed class RecordSync
         return TcJson.Canonical(node);
     }
 
+    /// <summary>One parsed line of a device's jsonl file.</summary>
+    public sealed record SyncLine(string? Header, string? Kind, string? Id, string? Device, double T, bool Del, JsonObject? Rec);
+
+    /// <summary>
+    /// Parses and checks one jsonl line: repeated keys, wrong types, unknown kinds and records that fail
+    /// <see cref="DataSchema"/> all give null, so one bad line can neither crash sync nor reach data.json.
+    /// </summary>
+    public static SyncLine? ReadLine(string raw)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(raw.TrimStart('\uFEFF'), DataSchema.DocumentOptions);
+            var o = doc.RootElement;
+            if (o.ValueKind != JsonValueKind.Object) return null;
+            if (o.TryGetProperty("hdr", out _))
+                return new SyncLine(Text(o, "n", out var name) ? name : "", null, null, null, 0, false, null);
+            if (!Text(o, "k", out var kind) || !Text(o, "id", out var id) || !Text(o, "d", out var device)) return null;
+            if (!o.TryGetProperty("t", out var tv) || tv.ValueKind != JsonValueKind.Number || !tv.TryGetDouble(out var t) || !double.IsFinite(t)) return null;
+            if (DataSchema.FieldsForSyncKind(kind) is not { } fields || !Guid.TryParseExact(id, "D", out var gid)) return null;
+            var del = o.TryGetProperty("del", out var dv) && dv.ValueKind == JsonValueKind.True;
+            JsonObject? rec = null;
+            if (!del)
+            {
+                if (!o.TryGetProperty("rec", out var r) || DataSchema.RecordProblem(r, fields) is not null) return null;
+                if (Guid.ParseExact(r.GetProperty("id").GetString()!, "D") != gid) return null;
+                rec = JsonObject.Create(r.Clone());
+            }
+            return new SyncLine(null, kind, id, device, t, del, rec);
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+
+        static bool Text(JsonElement o, string key, out string value)
+        {
+            value = o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+            return value.Length > 0;
+        }
+    }
+
     /// <summary>Inserts or replaces a record from another device. Returns it re-encoded as this app encodes it, or null if unreadable.</summary>
     public static string? Put(string kind, JsonObject rec, AppData d, bool shareDiary)
     {
         try
         {
+            if (DataSchema.FieldsForSyncKind(kind) is not { } fields || DataSchema.RecordProblem(JsonSerializer.SerializeToElement(rec), fields) is not null)
+                return null;
             switch (kind)
             {
-                case "client": return Upsert(rec.Deserialize<Client>(TcJson.Options), d.Clients);
-                case "project": return Upsert(rec.Deserialize<Project>(TcJson.Options), d.Projects);
-                case "task": return Upsert(rec.Deserialize<TaskItem>(TcJson.Options), d.Tasks);
-                case "focus": return Upsert(rec.Deserialize<FocusInterval>(TcJson.Options), d.FocusIntervals);
+                case "client": return Upsert(rec.Deserialize<Client>(DataStore.StrictOptions), d.Clients);
+                case "project": return Upsert(rec.Deserialize<Project>(DataStore.StrictOptions), d.Projects);
+                case "task": return Upsert(rec.Deserialize<TaskItem>(DataStore.StrictOptions), d.Tasks);
+                case "focus":
+                    var interval = rec.Deserialize<FocusInterval>(DataStore.StrictOptions);
+                    interval?.FillDefaults();
+                    return Upsert(interval, d.FocusIntervals);
                 case "entry":
-                    var entry = rec.Deserialize<TimeEntry>(TcJson.Options);
+                    var entry = rec.Deserialize<TimeEntry>(DataStore.StrictOptions);
                     if (entry is null) return null;
+                    ModelCheck.NoNulls(entry);
                     var index = d.Entries.FindIndex(x => x.Id == entry.Id);
                     if (!shareDiary || !rec.ContainsKey("diary"))
                     {
@@ -449,7 +490,7 @@ public sealed class RecordSync
                 default: return null;
             }
         }
-        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException)
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException or InvalidDataException)
         {
             return null;
         }
@@ -458,6 +499,7 @@ public sealed class RecordSync
     static string? Upsert<T>(T? item, List<T> list) where T : Record
     {
         if (item is null) return null;
+        ModelCheck.NoNulls(item);
         var i = list.FindIndex(x => x.Id == item.Id);
         if (i >= 0) list[i] = item; else list.Add(item);
         return TcJson.Canonical(item);
