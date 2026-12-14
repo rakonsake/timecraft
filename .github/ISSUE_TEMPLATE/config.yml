@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security or privacy issue privately
+    url: https://github.com/rakonsake/timecraft/security/advisories/new
+    about: Use a private report for vulnerabilities or unexpected exposure of personal data.
+  - name: Read the TimeCraft user guide
+    url: https://github.com/rakonsake/timecraft/blob/main/USER-GUIDE.md
+    about: Find setup, backup, import, and sync instructions.
