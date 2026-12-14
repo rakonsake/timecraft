@@ -87,6 +87,12 @@ public sealed class FocusInterval : Record
     [JsonPropertyName("completed")] public bool Completed { get; set; }
     [JsonPropertyName("entryIDs")] public List<Guid> EntryIds { get; set; } = [];
     [JsonPropertyName("distractions")] public int Distractions { get; set; }
+
+    /// <summary>The Mac reads a missing "end" as the start (Models.swift); do the same after decoding.</summary>
+    public void FillDefaults()
+    {
+        if (End == default) End = Start;
+    }
 }
 
 /// <summary>The whole local database (data.json). Settings are per device and kept as raw JSON.</summary>

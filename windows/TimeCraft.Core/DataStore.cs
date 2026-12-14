@@ -38,18 +38,41 @@ public sealed class DataStore
         {
             Data = Decode(File.ReadAllBytes(FilePath));
         }
-        catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException)
+        catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException or ArgumentException or InvalidOperationException)
         {
             var aside = Path.Combine(Folder, $"data-unreadable-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}.json");
             try { File.Copy(FilePath, aside, overwrite: false); } catch (IOException) { }
             Data = new AppData();
             LoadFailed = true;
-            LoadError = $"Your data file could not be read. A copy was kept at {aside}.";
+            LoadError = e is DataSchema.NewerVersionException
+                ? $"Your data file was made by a newer TimeCraft. Update TimeCraft. A copy was kept at {aside}."
+                : $"Your data file could not be read ({e.Message}). A copy was kept at {aside}.";
         }
     }
 
-    public static AppData Decode(byte[] raw) =>
-        JsonSerializer.Deserialize<AppData>(raw, TcJson.Options) ?? throw new InvalidDataException("data.json is empty");
+    /// <summary>
+    /// Reads data.json bytes. The whole file is checked against <see cref="DataSchema"/> first, so a damaged or
+    /// foreign file fails here (and loads read-only) instead of crashing the app later.
+    /// </summary>
+    public static AppData Decode(byte[] raw)
+    {
+        DataSchema.CheckDataFile(raw, asBackup: false);
+        return DecodeChecked(raw);
+    }
+
+    /// <summary>Decoding after the schema check; also refuses explicit nulls and repeated keys the check could not see.</summary>
+    static AppData DecodeChecked(byte[] raw)
+    {
+        AppData data;
+        try { data = JsonSerializer.Deserialize<AppData>(raw, StrictOptions) ?? throw new InvalidDataException("the file is empty"); }
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException or OverflowException)
+        {
+            throw new InvalidDataException(e.Message, e);
+        }
+        ModelCheck.NoNulls(data);
+        foreach (var f in data.FocusIntervals) f.FillDefaults();
+        return data;
+    }
 
     public static byte[] Encode(AppData data) => Encoding.UTF8.GetBytes(TcJson.Pretty(data));
 
@@ -72,9 +95,39 @@ public sealed class DataStore
         return dest;
     }
 
+    /// <summary>The newest data.json layout this build understands.</summary>
+    public const int SupportedVersion = 1;
+
+    const string NotOurs = "This file is not a TimeCraft backup. Choose a data.json or a file from the Backups folder.";
+
+    /// <summary>Explicit nulls in non-optional fields and repeated keys are refused, not tolerated.</summary>
+    internal static readonly JsonSerializerOptions StrictOptions = new(TcJson.Options)
+    {
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
+    };
+
+    /// <summary>
+    /// Reads a file the person picked to restore. It must be a TimeCraft data file (Mac or Windows) that passes
+    /// the full schema check. Throws <see cref="InvalidDataException"/> with a message for the person; changes nothing.
+    /// </summary>
+    public static AppData ReadBackup(byte[] raw)
+    {
+        try
+        {
+            DataSchema.CheckDataFile(raw, asBackup: true);
+            return DecodeChecked(raw);
+        }
+        catch (DataSchema.NotTimeCraftException) { throw new InvalidDataException(NotOurs); }
+        catch (DataSchema.NewerVersionException) { throw new InvalidDataException("This backup was made by a newer TimeCraft. Update TimeCraft, then restore it."); }
+        catch (Exception e) when (e is DataSchema.DataFileException or InvalidDataException) { throw new InvalidDataException("This TimeCraft backup is damaged and can't be restored: " + e.Message + "."); }
+    }
+
+    public static AppData ReadBackup(string path) => ReadBackup(File.ReadAllBytes(path));
+
     public void Restore(string path)
     {
-        var restored = Decode(File.ReadAllBytes(path));
+        var restored = ReadBackup(path);
         if (!LoadFailed) BackupNow();
         LoadFailed = false;
         LoadError = null;
