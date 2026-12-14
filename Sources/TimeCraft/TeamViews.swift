@@ -35,20 +35,29 @@ extension Store {
     }
 }
 
-/// Rounded duration of a team entry, using the team's own tasks and projects.
-func teamDuration(_ e: TimeEntry, _ s: TeamState, now: Date) -> TimeInterval {
+/// Rounded duration of a team entry, using the team's own tasks and projects. With `range`, only the
+/// part inside it: an entry that crosses midnight (or a week or month boundary) is split between the
+/// periods, and its rounding is shared between the parts in proportion, so it is counted once.
+func teamDuration(_ e: TimeEntry, _ s: TeamState, now: Date, in range: DateInterval? = nil) -> TimeInterval {
     let raw = e.rawDuration(now: now)
-    guard !e.isRunning, let t = s.tasks[e.taskID] else { return raw }
-    let p = s.projects[t.projectID]
-    let method = t.roundingMethod ?? p?.defaultRoundingMethod ?? .none
-    let minutes = t.roundingMethod != nil ? (t.roundingMinutes ?? 0) : (p?.defaultRoundingMinutes ?? 0)
-    return Rounding.apply(raw, minutes: minutes, method: method)
+    var total = raw
+    if !e.isRunning, let t = s.tasks[e.taskID] {
+        let p = s.projects[t.projectID]
+        let method = t.roundingMethod ?? p?.defaultRoundingMethod ?? .none
+        let minutes = t.roundingMethod != nil ? (t.roundingMinutes ?? 0) : (p?.defaultRoundingMinutes ?? 0)
+        total = Rounding.apply(raw, minutes: minutes, method: method)
+    }
+    guard let range else { return total }
+    let end = e.end ?? now
+    let overlap = max(0, min(end, range.end).timeIntervalSince(max(e.start, range.start)))
+    guard raw > 0 else { return 0 }
+    return total * overlap / raw
 }
 
-func teamAmount(_ e: TimeEntry, _ s: TeamState, now: Date) -> Double {
+func teamAmount(_ e: TimeEntry, _ s: TeamState, now: Date, in range: DateInterval? = nil) -> Double {
     guard let t = s.tasks[e.taskID], t.billable else { return 0 }
     let rate = s.roleRate(e) ?? t.hourlyRate ?? s.projects[t.projectID]?.defaultHourlyRate ?? 0
-    return teamDuration(e, s, now: now) / 3600 * rate
+    return teamDuration(e, s, now: now, in: range) / 3600 * rate
 }
 
 private struct Avatar: View {
@@ -149,7 +158,7 @@ struct TeamDashboardView: View {
         let range = period.interval(now: now)
         let visible = s.visibleEntries(for: me)
         let inRange = visible.filter { $0.start < range.end && ($0.end ?? now) > range.start }
-        let total = inRange.reduce(0) { $0 + teamDuration($1, s, now: now) }
+        let total = inRange.reduce(0) { $0 + teamDuration($1, s, now: now, in: range) }
         let live = visible.filter { $0.isRunning && (s.members[$0.memberID ?? UUID()]?.shareLive ?? false) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -230,8 +239,9 @@ struct TeamDashboardView: View {
 
     private func groupRows(_ entries: [TimeEntry], _ s: TeamState, _ now: Date) -> [Row] {
         var rows: [String: Row] = [:]
+        let range = period.interval(now: now)
         for e in entries {
-            let d = teamDuration(e, s, now: now)
+            let d = teamDuration(e, s, now: now, in: range)
             let r: Row
             switch grouping {
             case .member:
@@ -251,8 +261,9 @@ struct TeamDashboardView: View {
 
     @ViewBuilder
     private func matrix(_ entries: [TimeEntry], _ s: TeamState, _ now: Date) -> some View {
+        let range = period.interval(now: now)
         let projectTotals = Dictionary(grouping: entries) { s.tasks[$0.taskID]?.projectID ?? UUID() }
-            .mapValues { $0.reduce(0) { $0 + teamDuration($1, s, now: now) } }
+            .mapValues { $0.reduce(0) { $0 + teamDuration($1, s, now: now, in: range) } }
         let projects = projectTotals.sorted { $0.value > $1.value }.prefix(6).compactMap { s.projects[$0.key] }
         let people = Set(entries.compactMap(\.memberID)).compactMap { s.members[$0] }.sorted { $0.name < $1.name }
         if !projects.isEmpty && people.count > 1 {
@@ -272,7 +283,7 @@ struct TeamDashboardView: View {
                             }
                             ForEach(projects) { p in
                                 let v = entries.filter { $0.memberID == m.id && s.tasks[$0.taskID]?.projectID == p.id }
-                                    .reduce(0) { $0 + teamDuration($1, s, now: now) }
+                                    .reduce(0) { $0 + teamDuration($1, s, now: now, in: range) }
                                 Text(v > 0 ? store.fmt(v) : "–").readingFont(0, digits: true).foregroundStyle(v > 0 ? .primary : .secondary)
                             }
                         }
@@ -289,6 +300,9 @@ struct TeamDashboardView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let iso = ISO8601DateFormatter()
         let now = Date()
+        // Hours and Amount count only the part of each entry inside the chosen period (Start/End are the
+        // whole entry), so an entry across midnight is never billed twice by two exports.
+        let range = period.interval(now: now)
         var lines = [["Member", "Role", "Source", "Client", "Project", "Task", "Start", "End", "Hours", "Amount", "Note"].joined(separator: ",")]
         for e in entries.sorted(by: { $0.start < $1.start }) {
             let t = s.tasks[e.taskID]
@@ -297,7 +311,7 @@ struct TeamDashboardView: View {
             let note = s.settings.notesVisible || e.memberID == space.me ? e.note : ""
             let fields = [s.members[e.memberID ?? UUID()]?.name ?? "", e.roleID.flatMap { s.roles[$0]?.name } ?? "", space.name,
                           c?.name ?? "", p?.name ?? "", t?.name ?? "", iso.string(from: e.start), e.end.map(iso.string) ?? "",
-                          String(format: "%.2f", teamDuration(e, s, now: now) / 3600), String(format: "%.2f", teamAmount(e, s, now: now)), note]
+                          String(format: "%.2f", teamDuration(e, s, now: now, in: range) / 3600), String(format: "%.2f", teamAmount(e, s, now: now, in: range)), note]
             lines.append(fields.map(Exporter.csvField).joined(separator: ","))
         }
         do { try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url, options: .atomic) }
@@ -804,10 +818,21 @@ private struct TeamStatusSection: View {
         a.addButton(withTitle: "Leave and Keep My Hours")
         a.addButton(withTitle: "Leave")
         a.addButton(withTitle: "Cancel")
+        let keepMine: Bool
         switch a.runModal() {
-        case .alertFirstButtonReturn: teams.leave(space, keepMine: true)
-        case .alertSecondButtonReturn: teams.leave(space, keepMine: false)
-        default: break
+        case .alertFirstButtonReturn: keepMine = true
+        case .alertSecondButtonReturn: keepMine = false
+        default: return
+        }
+        // A Focus session on one of this team's tasks ends with the team.
+        let focus = FocusEngine.shared
+        if focus.isActive, let t = focus.taskID, Store.shared.teamID(forTask: t) == space.id { focus.stop() }
+        do { try teams.leave(space, keepMine: keepMine) }
+        catch {
+            let b = NSAlert()
+            b.messageText = "Could not leave \(space.name)"
+            b.informativeText = error.localizedDescription
+            b.runModal()
         }
     }
 }

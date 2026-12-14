@@ -1,0 +1,150 @@
+import Foundation
+
+/// Team spaces end to end, in the test support folder: the failure cases from the PR #6 review.
+enum TeamSpaceRegression {
+    static func run(root: URL) throws {
+        let fm = FileManager.default
+        let store = Store.shared
+        let teams = TeamManager.shared
+        store.stopAll(prompt: false)
+
+        func folderState(_ space: TeamSpace) -> (dels: Int, state: TeamState) {
+            let r = TeamFolderReader.read(space.folderURL)!
+            return (r.lines.filter(\.del).count, TeamFold.fold(genesis: r.genesis, lines: r.lines))
+        }
+        func newTeam(_ name: String) throws -> (TeamSpace, Project, TaskItem, TimeEntry, TeamRole) {
+            let space = try TeamSpace.create(name: name, myName: "Owner", picked: root.appendingPathComponent("cloud-" + name))
+            teams.add(space)
+            let role = TeamRole(name: "Designer", hourlyRate: 600)
+            space.save(role: role)
+            let p = Project(name: name + " project")
+            let t = TaskItem(projectID: p.id, name: "Design")
+            var e = TimeEntry(taskID: t.id, start: Date().addingTimeInterval(-7200), end: Date().addingTimeInterval(-3600), note: "before")
+            e.diary = "private-" + name
+            e.roleID = role.id
+            store.data.projects.append(p)
+            store.data.tasks.append(t)
+            store.data.entries.append(e)
+            store.saveNow()
+            try space.share(projectID: p.id)
+            precondition(store.project(p.id)?.teamID == space.id && folderState(space).state.entries.count == 1)
+            return (space, p, t, e, role)
+        }
+        /// What a restart does to the app's data when this team's copy is not loaded.
+        func dropTeamRecords(_ space: TeamSpace) {
+            var d = store.data
+            let pids = Set(d.projects.filter { $0.teamID == space.id }.map(\.id))
+            let tids = Set(d.tasks.filter { pids.contains($0.projectID) }.map(\.id))
+            d.projects.removeAll { pids.contains($0.id) }
+            d.tasks.removeAll { tids.contains($0.id) }
+            d.entries.removeAll { tids.contains($0.taskID) }
+            store.data = d
+            store.saveNow()
+        }
+
+        // 1. An unreadable or missing local copy is rebuilt from the folder; nothing is deleted.
+        for broken in ["corrupt", "missing"] {
+            let (space, p, _, e, _) = try newTeam(broken)
+            let mine = space.dir.appendingPathComponent("mine.json")
+            precondition(fm.fileExists(atPath: mine.path))
+            if broken == "corrupt" {
+                try Data("broken".utf8).write(to: mine)
+                _ = TeamManager.localSlices()   // what the next launch does
+                precondition(space.needsRecovery && !fm.fileExists(atPath: mine.path))
+            } else {
+                try fm.removeItem(at: mine)
+                precondition(space.needsRecovery)
+            }
+            dropTeamRecords(space)
+            precondition(space.needsRecovery, "an unrelated save must not hide the damage")
+            precondition(space.syncNow())
+            let after = folderState(space)
+            precondition(after.dels == 0 && after.state.projects[p.id] != nil && after.state.entries.count == 1)
+            precondition(store.project(p.id) != nil && store.entry(e.id)?.note == "before")
+            precondition(!space.needsRecovery && fm.fileExists(atPath: mine.path))
+            precondition(space.lastError?.contains("rebuilt") == true)
+        }
+        print("PASS team: unreadable or missing local copy is rebuilt, sends no deletions")
+
+        // 2. A change that cannot be written stays here and is sent later.
+        do {
+            let (space, _, _, e, _) = try newTeam("unwritable")
+            let log = space.folderURL.appendingPathComponent("log").appendingPathComponent(space.local.deviceID + ".jsonl")
+            try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: log.path)
+            store.data.entries[store.data.entries.firstIndex { $0.id == e.id }!].note = "after"
+            store.saveNow()
+            precondition(!space.syncNow() && space.lastPushFailed)
+            precondition(store.entry(e.id)?.note == "after", "the unsent edit must stay")
+            try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
+            precondition(space.syncNow())
+            precondition(store.entry(e.id)?.note == "after" && folderState(space).state.entries.values.first?.note == "after")
+        }
+        print("PASS team: an edit that could not be written is kept and sent later")
+
+        // 3. A move into the team that cannot be written leaves the project personal.
+        do {
+            let space = try TeamSpace.create(name: "move", myName: "Owner", picked: root.appendingPathComponent("cloud-move"))
+            teams.add(space)
+            let p = Project(name: "Move me")
+            let t = TaskItem(projectID: p.id, name: "Work")
+            let e = TimeEntry(taskID: t.id, start: Date().addingTimeInterval(-600), end: Date())
+            store.data.projects.append(p); store.data.tasks.append(t); store.data.entries.append(e)
+            store.saveNow()
+            let log = space.folderURL.appendingPathComponent("log"), parked = space.folderURL.appendingPathComponent("parked")
+            try fm.moveItem(at: log, to: parked)
+            try Data([1]).write(to: log)
+            var failed = false
+            do { try space.share(projectID: p.id) } catch { failed = true }
+            precondition(failed && store.project(p.id)?.teamID == nil && store.entry(e.id) != nil)
+            try fm.removeItem(at: log)
+            try fm.moveItem(at: parked, to: log)
+            try space.share(projectID: p.id)
+            let st = folderState(space).state
+            precondition(store.project(p.id)?.teamID == space.id && st.projects[p.id] != nil && st.entries.count == 1)
+            precondition(store.data.projects.filter { $0.id == p.id }.count == 1)
+        }
+        print("PASS team: a failed move keeps the project personal; a retry moves it once")
+
+        // 4 + rate. Leaving while timing stops the team timer first; kept hours keep their value.
+        do {
+            let (space, p, t, e, _) = try newTeam("leave")
+            store.start(taskID: t.id, at: Date().addingTimeInterval(-60))
+            store.saveNow()
+            precondition(space.syncNow() && folderState(space).state.entries.values.contains { $0.isRunning })
+            try teams.leave(space, keepMine: true)
+            precondition(!folderState(space).state.entries.values.contains { $0.isRunning }, "the team timer must stop")
+            precondition(folderState(space).dels == 0)
+            precondition(store.project(p.id) == nil && !teams.spaces.contains { $0.id == space.id })
+            let kept = store.data.entries.first { $0.note == "before" && $0.start == e.start && $0.memberID == nil }!
+            precondition(abs(store.amount(kept) - 600) < 0.01, "an hour at the Designer rate is still worth 600")
+        }
+        print("PASS team: leaving stops and sends a running timer; kept hours keep their rate")
+
+        // 5. Team totals split an entry across midnight between the two days.
+        do {
+            let (space, _, _, e, _) = try newTeam("midnight")
+            let midnight = Calendar.current.startOfDay(for: Date())
+            let j = store.data.entries.firstIndex { $0.id == e.id }!
+            store.data.entries[j].start = midnight.addingTimeInterval(-1800)
+            store.data.entries[j].end = midnight.addingTimeInterval(1800)
+            store.saveNow()
+            precondition(space.syncNow())
+            let s = space.state!
+            let entry = s.entries.values.first!
+            let now = midnight.addingTimeInterval(4 * 3600)
+            var seconds = 0.0, amount = 0.0
+            for offset in [-1, 0] {
+                let day = Calendar.current.dateInterval(of: .day, for: midnight.addingTimeInterval(Double(offset) * 86400 + 60))!
+                let part = teamDuration(entry, s, now: now, in: day)
+                precondition(abs(part - 1800) < 0.001)
+                seconds += part
+                amount += teamAmount(entry, s, now: now, in: day)
+            }
+            precondition(abs(seconds - 3600) < 0.001 && abs(amount - 600) < 0.01)
+            // A week that holds both halves counts it once.
+            let week = DateInterval(start: midnight.addingTimeInterval(-3 * 86400), duration: 7 * 86400)
+            precondition(abs(teamDuration(entry, s, now: now, in: week) - 3600) < 0.001)
+        }
+        print("PASS team: an entry across midnight is counted once across days")
+    }
+}

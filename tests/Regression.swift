@@ -684,5 +684,6 @@ import SwiftUI
         precondition(!FocusEngine.shared.isActive && store.runningEntries.count == 1)
         print("PASS disabled Focus starts plain timer")
         try TeamRegression.run()
+        try TeamSpaceRegression.run(root: root)
     }
 }

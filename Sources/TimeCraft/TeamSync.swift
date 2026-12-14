@@ -60,6 +60,8 @@ final class TeamSpace: ObservableObject, Identifiable {
     @Published var lastError: String?
     @Published private(set) var lastSync: Date?
     @Published private(set) var heldDeletions: Int?
+    /// The last sync could not write this Mac's changes to the team folder.
+    private(set) var lastPushFailed = false
     private var allowMassDeleteOnce = false
     private var key: P256.Signing.PrivateKey
     private var lines: [TeamLine] = []
@@ -67,6 +69,16 @@ final class TeamSpace: ObservableObject, Identifiable {
     private var syncing = false
     /// Set while leaving: this space must never sync again.
     var detached = false
+
+    /// This Mac's copy of the team's records (mine.json) was unreadable, or is gone although this
+    /// Mac had synced records before. Until it is rebuilt from the team folder, nothing this Mac
+    /// holds for the team is trusted: no changes and no deletions are sent.
+    var needsRecovery: Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: dir.appendingPathComponent(Self.recoverMarker).path)
+            || (!local.base.isEmpty && !fm.fileExists(atPath: dir.appendingPathComponent("mine.json").path))
+    }
+    static let recoverMarker = "recover"
 
     var name: String { state?.settings.name ?? genesis?.name ?? "Team" }
     var folderURL: URL { URL(fileURLWithPath: local.folderPath, isDirectory: true) }
@@ -276,11 +288,12 @@ final class TeamSpace: ObservableObject, Identifiable {
 
     // MARK: Reading
 
-    private func pull() {
+    @discardableResult
+    private func pull() -> Bool {
         let logDir = folderURL.appendingPathComponent("log", isDirectory: true)
         let names: [String]
         do { names = try FileManager.default.contentsOfDirectory(atPath: logDir.path) }
-        catch { lastError = "Could not read the team folder: " + error.localizedDescription; return }
+        catch { lastError = "Could not read the team folder: " + error.localizedDescription; return false }
         let mirror = dir.appendingPathComponent("mirror", isDirectory: true)
         try? FileManager.default.createDirectory(at: mirror, withIntermediateDirectories: true)
         for name in names.sorted() where name.hasSuffix(".jsonl") {
@@ -350,6 +363,7 @@ final class TeamSpace: ObservableObject, Identifiable {
             }
         }
         readRequests()
+        return true
     }
 
     private var mirrorCounts: [String: Int] = [:]
@@ -472,13 +486,19 @@ final class TeamSpace: ObservableObject, Identifiable {
     }
 
     /// Writes this Mac's changes to team records, reads everyone's logs, and brings this Mac's copy in line.
-    func syncNow() {
-        guard !syncing, !detached, genesis != nil else { return }
+    /// Returns false when this Mac's changes could not be sent or the team folder could not be read.
+    @discardableResult
+    func syncNow() -> Bool {
+        guard !syncing, !detached, genesis != nil else { return false }
         syncing = true
         defer { syncing = false }
         lastError = nil
+        lastPushFailed = false
         let store = Store.shared
-        if let s = state, me != nil, !store.loadFailed {
+        let recovering = needsRecovery
+        // Rebuilding: forget what was last applied, so nothing missing here reads as a deletion.
+        if recovering { local.base = [:] }
+        if let s = state, me != nil, !store.loadFailed, !recovering {
             let d = store.data
             var changes: [(kind: String, id: String, rec: Data?)] = []
             var reverted = 0
@@ -512,11 +532,16 @@ final class TeamSpace: ObservableObject, Identifiable {
             if deletions > 20 && deletions * 2 > local.base.count && !allowMassDeleteOnce {
                 heldDeletions = deletions
                 lastError = "Team sync paused: this Mac would delete \(deletions) of \(local.base.count) team records."
-                return
+                return false
             }
             allowMassDeleteOnce = false
             heldDeletions = nil
-            if !changes.isEmpty { write(changes) }
+            if !changes.isEmpty && !write(changes) {
+                lastPushFailed = true
+                // Keep this Mac's edits: they stay in the app's data (and mine.json), the baseline
+                // stays as it was, and they are sent again at the next sync.
+                return false
+            }
             if reverted > 0 {
                 let text = "\(name): \(reverted) change(s) to team records were not allowed for you and were undone."
                 lastError = text
@@ -524,12 +549,26 @@ final class TeamSpace: ObservableObject, Identifiable {
                 store.lastError = text
             }
         }
-        pull()
+        // Without a fresh read of the folder, the folded state may lack records this Mac just
+        // sent; applying it would remove them here.
+        guard pull() else { return false }
         refold()
         applyToStore()
+        if recovering { finishRecovery() }
         local.lastSync = Date()
         lastSync = local.lastSync
         saveLocal()
+        return true
+    }
+
+    private func finishRecovery() {
+        let store = Store.shared
+        do { try TeamManager.saveSlices(store.data, force: id) }
+        catch { lastError = "Could not save this Mac's copy of the team: " + error.localizedDescription; return }
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(Self.recoverMarker))
+        let text = "\(name): this Mac's copy of the team could not be read, so it was rebuilt from the team folder. Nothing was deleted from the team. Changes not yet sent from this Mac, and private diary notes on team entries, may be missing; an unreadable copy is kept in the team's folder in TimeCraft's support folder."
+        lastError = text
+        store.lastError = text
     }
 
     /// Replaces this team's records in the app's data with what the team folder says.
@@ -593,17 +632,33 @@ final class TeamSpace: ObservableObject, Identifiable {
                 projectMap[p.id] = np.id
                 d.projects.append(np)
             }
+            // Keep what the hours were worth: each copied task gets the rate its entries had in the team
+            // (a role's own rate wins). Entries of one task at different rates go to one task per rate.
+            func rate(_ e: TimeEntry) -> Double {
+                let t = slice.tasks.first { $0.id == e.taskID }
+                return state?.roleRate(e) ?? t?.hourlyRate ?? slice.projects.first { $0.id == t?.projectID }?.defaultHourlyRate ?? 0
+            }
+            var rateTask: [String: UUID] = [:]
             for t in slice.tasks where usedTasks.contains(t.id) {
-                var nt = t
-                nt.id = UUID()
-                nt.projectID = projectMap[t.projectID] ?? t.projectID
-                taskMap[t.id] = nt.id
-                d.tasks.append(nt)
+                let rates = Array(Set(slice.entries.filter { $0.taskID == t.id }.map(rate))).sorted()
+                for (n, r) in rates.enumerated() {
+                    var nt = t
+                    nt.id = UUID()
+                    nt.projectID = projectMap[t.projectID] ?? t.projectID
+                    nt.hourlyRate = r
+                    if n > 0 {
+                        let role = slice.entries.first { $0.taskID == t.id && rate($0) == r }?.roleID.flatMap { state?.roles[$0]?.name }
+                        nt.name = t.name + " (" + (role ?? Formatting.money(r, currency: store.data.settings.currencyCode) + "/h") + ")"
+                    }
+                    rateTask["\(t.id.uuidString):\(r)"] = nt.id
+                    if n == 0 { taskMap[t.id] = nt.id }
+                    d.tasks.append(nt)
+                }
             }
             for e in slice.entries {
                 var ne = e
                 ne.id = UUID()
-                ne.taskID = taskMap[e.taskID] ?? e.taskID
+                ne.taskID = rateTask["\(e.taskID.uuidString):\(rate(e))"] ?? taskMap[e.taskID] ?? e.taskID
                 ne.memberID = nil
                 ne.roleID = nil
                 if ne.end == nil { ne.end = Date() }
@@ -676,10 +731,16 @@ final class TeamSpace: ObservableObject, Identifiable {
         d.projects[i].teamID = id
         let tids = Set(d.tasks.filter { $0.projectID == projectID }.map(\.id))
         for j in d.entries.indices where tids.contains(d.entries[j].taskID) { d.entries[j].memberID = me }
+        let before = store.data
         store.data = d
-        write([("assign", TeamAssign.key(projectID, me), rec(TeamAssign(projectID: projectID, memberID: me, access: .manager, roleID: nil)))])
         store.saveNow()
-        syncNow()
+        // The project leaves the personal data only once the team folder has taken it.
+        if !syncNow() && lastPushFailed {
+            store.data = before
+            store.saveNow()
+            throw TeamError("The project stays personal: " + (lastError ?? "the team folder could not be written."))
+        }
+        write([("assign", TeamAssign.key(projectID, me), rec(TeamAssign(projectID: projectID, memberID: me, access: .manager, roleID: nil)))])
     }
 
     /// Creates a new team project with this person as its manager.
@@ -771,7 +832,17 @@ final class TeamManager: ObservableObject {
         s.syncNow()
     }
 
-    func leave(_ s: TeamSpace, keepMine: Bool) {
+    func leave(_ s: TeamSpace, keepMine: Bool) throws {
+        // A timer left running would keep running in the team's records: stop it and send the stop first.
+        let store = Store.shared
+        let running = store.data.entries.filter { $0.isRunning && store.teamID(forTask: $0.taskID) == s.id }
+        if !running.isEmpty {
+            for e in running { store.stop(entryID: e.id, prompt: false) }
+            store.saveNow()
+            guard s.syncNow() else {
+                throw TeamError("Your timer was stopped, but the stop could not be sent to the team folder, so this Mac is still in \(s.name). Try again when the folder is available. " + (s.lastError ?? ""))
+            }
+        }
         // Stop this team's sync before its records leave the app's data. Otherwise the save below
         // starts a team sync that reads the missing records as deletions: an admin's would be sent
         // to the team folder, and a member's would be "undone" by putting the projects back.
@@ -788,14 +859,21 @@ final class TeamManager: ObservableObject {
     /// Team records kept on this Mac (with private diary text), merged into the data at launch.
     static func localSlices() -> [AppData] {
         let dirs = (try? FileManager.default.contentsOfDirectory(at: TeamSpace.root, includingPropertiesForKeys: nil)) ?? []
+        let fm = FileManager.default
         return dirs.compactMap { d in
-            guard FileManager.default.fileExists(atPath: d.appendingPathComponent("space.json").path),
-                  let raw = try? Data(contentsOf: d.appendingPathComponent("mine.json")) else { return nil }
-            return try? Store.decoder.decode(AppData.self, from: raw)
+            let mine = d.appendingPathComponent("mine.json")
+            guard fm.fileExists(atPath: d.appendingPathComponent("space.json").path), fm.fileExists(atPath: mine.path) else { return nil }
+            if let raw = try? Data(contentsOf: mine), let slice = try? Store.decoder.decode(AppData.self, from: raw) { return slice }
+            // Unreadable: keep it for the person, and make this team rebuild from its folder
+            // instead of reading the missing records as deletions.
+            try? fm.moveItem(at: mine, to: d.appendingPathComponent("mine.json.unreadable-\(Int(Date().timeIntervalSince1970))"))
+            try? Data().write(to: d.appendingPathComponent(TeamSpace.recoverMarker))
+            return nil
         }
     }
 
-    static func saveSlices(_ d: AppData) throws {
+    /// `force`: write this team's copy even when it holds nothing (after rebuilding it).
+    static func saveSlices(_ d: AppData, force: UUID? = nil) throws {
         let teams = Set(d.projects.compactMap(\.teamID) + d.clients.compactMap(\.teamID))
         let dirs = (try? FileManager.default.contentsOfDirectory(at: TeamSpace.root, includingPropertiesForKeys: nil)) ?? []
         for dir in dirs {
@@ -803,7 +881,9 @@ final class TeamManager: ObservableObject {
                   FileManager.default.fileExists(atPath: dir.appendingPathComponent("space.json").path) else { continue }
             var slice = Store.teamSlice(d, team: team)
             slice.settings = AppSettings()
-            if !teams.contains(team) && !FileManager.default.fileExists(atPath: dir.appendingPathComponent("mine.json").path) { continue }
+            // A team waiting to be rebuilt keeps no copy until it is rebuilt (an empty one would hide the problem).
+            if team != force && FileManager.default.fileExists(atPath: dir.appendingPathComponent(TeamSpace.recoverMarker).path) { continue }
+            if team != force && !teams.contains(team) && !FileManager.default.fileExists(atPath: dir.appendingPathComponent("mine.json").path) { continue }
             try Store.encoder.encode(slice).write(to: dir.appendingPathComponent("mine.json"), options: .atomic)
         }
     }
