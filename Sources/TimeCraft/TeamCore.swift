@@ -328,7 +328,6 @@ struct TeamState {
     func access(_ m: UUID?, project: UUID?) -> ProjectAccess? {
         guard let m, let project, projects[project] != nil else { return nil }
         if isAdmin(m) { return .manager }
-        guard level(m) != .removed else { return nil }
         let a = assigns[TeamAssign.key(project, m)]?.access
         if level(m) == .viewer, a != nil { return .viewer }
         return a
@@ -339,7 +338,6 @@ struct TeamState {
         guard let dev = devices[l.device], dev.key == l.key, let m = dev.memberID, let member = members[m] else { return nil }
         if let r = dev.revokedAt, l.t >= r.timeIntervalSince1970 { return nil }
         if let r = member.removedAt, l.t >= r.timeIntervalSince1970 { return nil }
-        if member.level == .removed && member.removedAt == nil { return nil }
         if let claimed = l.member, claimed != m { return nil }
         return m
     }
@@ -431,7 +429,12 @@ enum TeamFold {
             guard !l.del, let rec = l.rec, var v = try? decoder.decode(TeamMember.self, from: rec),
                   v.id.uuidString.lowercased() == l.id else { return .notYet }
             let current = s.members[v.id]
-            if v.id == s.genesis.ownerID { v.level = .owner }         // nobody changes the owner's level
+            // "Removed" is stored as a removal time; the level stays, so what they did before still counts.
+            if v.level == .removed {
+                v.level = current?.level ?? .member
+                if v.removedAt == nil { v.removedAt = Date(timeIntervalSince1970: l.t) }
+            }
+            if v.id == s.genesis.ownerID { v.level = .owner; v.removedAt = nil }   // nobody changes the owner
             if !admin {
                 // People may edit their own name, colour and live sharing only.
                 guard v.id == m, let current, v.level == current.level, v.removedAt == current.removedAt else { return .notYet }
@@ -441,7 +444,6 @@ enum TeamFold {
                     guard v.id == m, let current, v.level == current.level else { return .notYet }
                 }
             }
-            if v.level == .removed && v.removedAt == nil { v.removedAt = Date(timeIntervalSince1970: l.t) }
             if newer(l, s) { s.members[v.id] = v; s.stamps[l.key2] = (l.t, l.device) }
             return .accepted
         case "device":

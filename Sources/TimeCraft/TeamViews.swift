@@ -157,7 +157,7 @@ struct TeamDashboardView: View {
                 }
                 HStack(spacing: 10) {
                     stat(store.fmt(total), "\(period.rawValue.lowercased()), whole team")
-                    stat("\(live.count) / \(s.members.values.filter { $0.level != .removed }.count)", "working now")
+                    stat("\(live.count) / \(s.members.values.filter { $0.removedAt == nil }.count)", "working now")
                     stat("\(s.projects.values.filter { !$0.archived }.count)", "team projects")
                 }
                 if !live.isEmpty {
@@ -325,13 +325,13 @@ struct TeamMembersSheet: View {
                         }
                     }
                     Section("People") {
-                        ForEach(s.members.values.sorted { ($0.level == .removed ? 1 : 0, $0.name) < ($1.level == .removed ? 1 : 0, $1.name) }) { m in
+                        ForEach(s.members.values.sorted { ($0.removedAt == nil ? 0 : 1, $0.name) < ($1.removedAt == nil ? 0 : 1, $1.name) }) { m in
                             let devices = s.devices.values.filter { $0.memberID == m.id && $0.revokedAt == nil }
                             HStack {
                                 Avatar(member: m)
                                 VStack(alignment: .leading) {
                                     Text(m.name + (m.id == space.me ? " (you)" : "")).fontWeight(.semibold)
-                                    Text("\(m.level.label) · \(devices.count) device(s)").readingFont(-2).foregroundStyle(.secondary)
+                                    Text(m.removedAt == nil ? "\(m.level.label) · \(devices.count) device(s)" : "Removed").readingFont(-2).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 if space.isAdmin || m.id == space.me { Button("Edit…") { editingMember = m } }
@@ -515,7 +515,7 @@ struct MemberEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     private var levelChoices: [TeamLevel] {
-        space.myLevel == .owner ? [.member, .viewer, .admin, .removed] : [.member, .viewer, .removed]
+        space.myLevel == .owner ? [.member, .viewer, .admin] : [.member, .viewer]
     }
 
     var body: some View {
@@ -538,9 +538,8 @@ struct MemberEditor: View {
                     Picker("Team access", selection: $draft.level) {
                         ForEach(levelChoices) { Text($0.label).tag($0) }
                     }
-                    if draft.level == .removed {
-                        Text("Removed people keep the time they logged before, but cannot add more.").readingFont(-2).foregroundStyle(.secondary)
-                    }
+                    Toggle("Removed from the team", isOn: Binding(get: { draft.removedAt != nil }, set: { draft.removedAt = $0 ? Date() : nil }))
+                    Text("Removed people keep the time they logged before, but cannot add more.").readingFont(-2).foregroundStyle(.secondary)
                 } else {
                     LabeledContent("Team access", value: draft.level.label)
                 }
@@ -553,9 +552,7 @@ struct MemberEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    var m = draft
-                    if m.level != .removed { m.removedAt = nil }
-                    space.save(member: m)
+                    space.save(member: draft)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -658,7 +655,7 @@ struct ProjectMembersSheet: View {
                     let mine = s.access(me, project: projectID)
                     let canEdit = mine == .manager
                     Section("People on \(s.projects[projectID]?.name ?? "this project")") {
-                        ForEach(s.members.values.filter { $0.level != .removed }.sorted { $0.name < $1.name }) { m in
+                        ForEach(s.members.values.filter { $0.removedAt == nil }.sorted { $0.name < $1.name }) { m in
                             let a = s.assigns[TeamAssign.key(projectID, m.id)]
                             HStack {
                                 Avatar(member: m)
@@ -760,7 +757,7 @@ private struct TeamStatusSection: View {
             LabeledContent("You", value: space.me.flatMap { space.state?.members[$0] }.map { "\($0.name) · \($0.level.label)" } ?? (space.wasRefused ? "Not approved" : "Waiting for approval"))
             LabeledContent("This Mac's code", value: space.myCode)
             if let s = space.state {
-                LabeledContent("People and devices", value: "\(s.members.values.filter { $0.level != .removed }.count) people · \(s.devices.values.filter { $0.memberID != nil && $0.revokedAt == nil }.count) devices")
+                LabeledContent("People and devices", value: "\(s.members.values.filter { $0.removedAt == nil }.count) people · \(s.devices.values.filter { $0.memberID != nil && $0.revokedAt == nil }.count) devices")
             }
             if let last = space.lastSync { LabeledContent("Last sync", value: last.formatted(date: .omitted, time: .standard)) }
             if let err = space.lastError { Text(err).foregroundStyle(.orange) }

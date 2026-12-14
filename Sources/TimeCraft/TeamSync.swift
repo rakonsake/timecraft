@@ -120,7 +120,7 @@ final class TeamSpace: ObservableObject, Identifiable {
         let s = TeamFold.fold(genesis: genesis, lines: lines)
         state = s
         if let dev = s.devices[local.deviceID], dev.key == myKey, dev.revokedAt == nil, let m = dev.memberID,
-           s.members[m].map({ $0.level != .removed }) == true {
+           s.members[m].map({ $0.removedAt == nil }) == true {
             me = m
         } else {
             me = nil
@@ -240,7 +240,7 @@ final class TeamSpace: ObservableObject, Identifiable {
             }
         }
         let s = TeamFold.fold(genesis: g, lines: all)
-        return (g, s.members.values.filter { $0.level != .removed }.sorted { $0.name < $1.name })
+        return (g, s.members.values.filter { $0.removedAt == nil }.sorted { $0.name < $1.name })
     }
 
     // MARK: Writing

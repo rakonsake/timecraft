@@ -375,7 +375,6 @@ public sealed class TeamState
     {
         if (m is not { } mid || project is not { } p || !Projects.ContainsKey(p)) return null;
         if (IsAdmin(mid)) return ProjectAccess.Manager;
-        if (Level(mid) == TeamLevel.Removed) return null;
         ProjectAccess? a = Assigns.TryGetValue(TeamAssign.Key(p, mid), out var x) ? x.Access : null;
         if (Level(mid) == TeamLevel.Viewer && a is not null) return ProjectAccess.Viewer;
         return a;
@@ -387,7 +386,6 @@ public sealed class TeamState
         if (!Members.TryGetValue(m, out var member)) return null;
         if (dev.RevokedAt is { } r && l.T >= r) return null;
         if (member.RemovedAt is { } rm && l.T >= rm) return null;
-        if (member.Level == TeamLevel.Removed && member.RemovedAt is null) return null;
         if (l.Member is { } claimed && claimed != m) return null;
         return m;
     }
@@ -481,7 +479,13 @@ public static class TeamFold
             {
                 if (l.Del || l.Rec is null || TeamMember.From(l.Rec) is not { } v || GuidText.Lower(v.Id) != l.Id) return false;
                 s.Members.TryGetValue(v.Id, out var current);
-                if (v.Id == s.Genesis.OwnerId) v.Level = TeamLevel.Owner;
+                // "Removed" is stored as a removal time; the level stays, so what they did before still counts.
+                if (v.Level == TeamLevel.Removed)
+                {
+                    v.Level = current?.Level ?? TeamLevel.Member;
+                    v.RemovedAt ??= l.T;
+                }
+                if (v.Id == s.Genesis.OwnerId) { v.Level = TeamLevel.Owner; v.RemovedAt = null; }
                 if (!admin)
                 {
                     if (v.Id != m || current is null || v.Level != current.Level || v.RemovedAt != current.RemovedAt) return false;
@@ -491,7 +495,6 @@ public static class TeamFold
                     if (v.Level == TeamLevel.Admin || current?.Level is TeamLevel.Admin or TeamLevel.Owner)
                         if (v.Id != m || current is null || v.Level != current.Level) return false;
                 }
-                if (v.Level == TeamLevel.Removed && v.RemovedAt is null) v.RemovedAt = l.T;
                 if (Newer(l, s)) { s.Members[v.Id] = v; Stamp(l, s); }
                 return true;
             }
