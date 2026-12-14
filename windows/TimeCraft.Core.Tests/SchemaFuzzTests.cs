@@ -43,8 +43,10 @@ public class SchemaFuzzTests
         "end": "2026-12-14T08:25:00Z", "completed": true, "entryIDs": ["{{{Running}}}"], "distractions": 1}],
       "lastTaskID": "{{{Task}}}",
       "settings": {"currencyCode": "THB", "timeFormat": "decimal", "idleTimeoutMinutes": 5, "workingDayHours": 7.5,
-        "diaryPrompt": "over5", "allowSimultaneousTimers": true,
-        "focus": {"enabled": true, "dailyTarget": 6, "selectedPresetID": "{{{Preset}}}",
+        "diaryPrompt": "over5", "allowSimultaneousTimers": true, "hotkeyEnabled": true, "showRevenue": false,
+        "menuShowRunningTime": true, "ignoreShorterThanSeconds": 10, "macOnlyFutureKey": {"a": [1]},
+        "focus": {"enabled": true, "dailyTarget": 6, "selectedPresetID": "{{{Preset}}}", "alarmSound": "Glass",
+          "alarmVolume": 0.8, "distractingApps": ["com.example.game"], "distractionAction": "warn", "workMinutes": 25,
           "presets": [{"id": "{{{Preset}}}", "name": "Short", "workMinutes": 20, "shortBreakMinutes": 5,
                        "longBreakMinutes": 15, "intervalsBeforeLongBreak": 4}]}}
     }

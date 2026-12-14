@@ -17,14 +17,71 @@ public static class DataSchema
     /// <summary>A data file or record that breaks the schema. The message says what and where.</summary>
     public class DataFileException(string message) : IOException(message);
 
-    public enum T { Uuid, Text, Number, Int, Bool, Date, Enum, TextList, UuidList }
+    public enum T { Uuid, Text, Number, Int, Bool, Date, Enum, TextList, UuidList, Object, ObjectList }
 
     /// <param name="Required">The key must be present (the Mac's decoder needs it, or it is the id).</param>
     /// <param name="Nullable">null is allowed and means "not set" (an optional on the Mac).</param>
-    public sealed record Field(string Name, T Type, bool Required = false, bool Nullable = false, string[]? Values = null);
+    public sealed record Field(string Name, T Type, bool Required = false, bool Nullable = false, string[]? Values = null, Field[]? Members = null);
 
     static readonly string[] Rounding = ["none", "down", "up", "nearest"];
     static readonly string[] Phases = ["work", "shortBreak", "longBreak"];
+
+    // Settings (AppSettings / FocusSettings / FocusPreset in Models.swift). The Mac decodes every settings key with
+    // decodeIfPresent, so each may be missing or null; a present value must have the Mac's type. Presets use
+    // Swift's synthesized decoder, so every preset key is required.
+    static readonly string[] TimeFormats = ["hoursMinutes", "decimal"];
+    static readonly string[] DiaryPrompts = ["always", "over5", "over15", "never"];
+    static readonly string[] DistractionActions = ["off", "warn", "hide"];
+
+    public static readonly Field[] PresetFields =
+    [
+        new("id", T.Uuid, Required: true),
+        new("name", T.Text, Required: true),
+        new("workMinutes", T.Int, Required: true),
+        new("shortBreakMinutes", T.Int, Required: true),
+        new("longBreakMinutes", T.Int, Required: true),
+        new("intervalsBeforeLongBreak", T.Int, Required: true),
+    ];
+
+    public static readonly Field[] FocusFields =
+    [
+        new("presets", T.ObjectList, Nullable: true, Members: PresetFields),
+        new("selectedPresetID", T.Uuid, Nullable: true),
+        new("enabled", T.Bool, Nullable: true),
+        new("focusOnStart", T.Bool, Nullable: true),
+        new("workMinutes", T.Int, Nullable: true),
+        new("shortBreakMinutes", T.Int, Nullable: true),
+        new("longBreakMinutes", T.Int, Nullable: true),
+        new("intervalsBeforeLongBreak", T.Int, Nullable: true),
+        new("dailyTarget", T.Int, Nullable: true),
+        new("autoStartBreaks", T.Bool, Nullable: true),
+        new("autoStartWork", T.Bool, Nullable: true),
+        new("alarmSound", T.Text, Nullable: true),
+        new("alarmVolume", T.Number, Nullable: true),
+        new("tickingEnabled", T.Bool, Nullable: true),
+        new("tickingVolume", T.Number, Nullable: true),
+        new("tickDuringBreaks", T.Bool, Nullable: true),
+        new("showNotifications", T.Bool, Nullable: true),
+        new("distractingApps", T.TextList, Nullable: true),
+        new("distractionAction", T.Enum, Nullable: true, Values: DistractionActions),
+    ];
+
+    public static readonly Field[] SettingsFields =
+    [
+        new("allowSimultaneousTimers", T.Bool, Nullable: true),
+        new("idleTimeoutMinutes", T.Int, Nullable: true),
+        new("menuShowRunningTime", T.Bool, Nullable: true),
+        new("menuShowDailyTotal", T.Bool, Nullable: true),
+        new("menuShowTaskName", T.Bool, Nullable: true),
+        new("currencyCode", T.Text, Nullable: true),
+        new("timeFormat", T.Enum, Nullable: true, Values: TimeFormats),
+        new("workingDayHours", T.Number, Nullable: true),
+        new("ignoreShorterThanSeconds", T.Int, Nullable: true),
+        new("hotkeyEnabled", T.Bool, Nullable: true),
+        new("showRevenue", T.Bool, Nullable: true),
+        new("focus", T.Object, Nullable: true, Members: FocusFields),
+        new("diaryPrompt", T.Enum, Nullable: true, Values: DiaryPrompts),
+    ];
 
     /// <summary>Record kinds by their list name in data.json, with the sync kind used in jsonl lines.</summary>
     public static readonly IReadOnlyList<(string List, string SyncKind, Field[] Fields)> Kinds =
@@ -155,8 +212,11 @@ public static class DataSchema
                     if (!seen.Add(id)) throw new DataFileException($"{list} item {i}: the id {GuidText.Upper(id)} is used twice");
                 }
             }
-            if (root.TryGetProperty("settings", out var s) && s.ValueKind != JsonValueKind.Object)
-                throw new DataFileException("\"settings\" is not an object");
+            if (root.TryGetProperty("settings", out var s))
+            {
+                if (s.ValueKind != JsonValueKind.Object) throw new DataFileException("\"settings\" is not an object");
+                if (RecordProblem(s, SettingsFields) is { } problem) throw new DataFileException("settings: " + problem);
+            }
             if (root.TryGetProperty("lastTaskID", out var last) && last.ValueKind != JsonValueKind.Null && !IsUuid(last))
                 throw new DataFileException("\"lastTaskID\" is not an id");
         }
@@ -185,6 +245,23 @@ public static class DataSchema
             {
                 if (f.Nullable) continue;
                 return $"\"{f.Name}\" is null";
+            }
+            if (f.Type == T.Object)
+            {
+                if (value.ValueKind != JsonValueKind.Object) return $"\"{f.Name}\" is not an object";
+                if (RecordProblem(value, f.Members!) is { } inner) return $"{f.Name}: {inner}";
+                continue;
+            }
+            if (f.Type == T.ObjectList)
+            {
+                if (value.ValueKind != JsonValueKind.Array) return $"\"{f.Name}\" is not a list";
+                var n = 0;
+                foreach (var member in value.EnumerateArray())
+                {
+                    n++;
+                    if (RecordProblem(member, f.Members!) is { } inner) return $"{f.Name} item {n}: {inner}";
+                }
+                continue;
             }
             if (!Fits(value, f)) return $"\"{f.Name}\" is not a valid {Describe(f.Type)}";
         }
