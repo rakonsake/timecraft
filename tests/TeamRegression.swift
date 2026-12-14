@@ -31,7 +31,7 @@ enum TeamRegression {
     }
 
     static func del(_ dev: inout Dev, _ member: UUID?, _ kind: String, _ id: String, _ t: Double) -> TeamLine {
-        line(dev, member, kind, id, t, Optional<Client>.none)
+        line(&dev, member, kind, id, t, Optional<Client>.none)
     }
 
     static func lid(_ u: UUID) -> String { u.uuidString.lowercased() }

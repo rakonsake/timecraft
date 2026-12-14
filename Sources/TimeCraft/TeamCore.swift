@@ -484,7 +484,7 @@ enum TeamFold {
                 if newer(l, s) { s.assigns.removeValue(forKey: l.id); s.stamps[l.key2] = (l.t, l.device) }
                 return .accepted
             }
-            guard let rec = l.rec, var v = try? decoder.decode(TeamAssign.self, from: rec),
+            guard let rec = l.rec, let v = try? decoder.decode(TeamAssign.self, from: rec),
                   v.projectID == p, v.memberID == target else { return .notYet }
             if !admin && v.access == .manager && target != m { return .notYet }
             if newer(l, s) { s.assigns[l.id] = v; s.stamps[l.key2] = (l.t, l.device) }
