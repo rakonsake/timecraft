@@ -7,7 +7,13 @@ enum ReportGrouping: String, CaseIterable, Identifiable {
     case project = "Project"
     case task = "Task"
     case day = "Day"
+    case role = "Role"
+    case source = "Source"
     var id: String { rawValue }
+    /// Role and Source only mean something once this Mac is in a team.
+    static var available: [ReportGrouping] {
+        TeamManager.shared.spaces.isEmpty ? [.client, .project, .task, .day] : allCases
+    }
 }
 
 struct ReportRow: Identifiable {
@@ -48,7 +54,7 @@ struct ReportsView: View {
             FilterBar(filter: $filter)
             ScrollView(.horizontal) { HStack(spacing: 12) {
                 Picker("Group by", selection: $grouping) {
-                    ForEach(ReportGrouping.allCases) { g in Text(g.rawValue).tag(g) }
+                    ForEach(ReportGrouping.available) { g in Text(g.rawValue).tag(g) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -219,6 +225,18 @@ struct ReportsView: View {
                 name = dayFmt.string(from: day)
                 color = .accentColor
                 sortKey = key
+            case .role:
+                let r = store.roleSlice(for: e)
+                key = r.id
+                name = r.name
+                color = r.color
+                sortKey = r.name.lowercased()
+            case .source:
+                let r = store.sourceSlice(for: e)
+                key = r.id
+                name = r.name
+                color = r.color
+                sortKey = (r.id == "personal" ? "0" : "1") + name.lowercased()
             }
             var row = rows[key] ?? ReportRow(id: key, name: name, color: color, sortKey: sortKey)
             let d = store.duration(e)

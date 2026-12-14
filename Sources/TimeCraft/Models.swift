@@ -28,6 +28,8 @@ struct Client: Identifiable, Codable, Hashable {
     var id = UUID()
     var name: String
     var notes: String = ""
+    /// Set when the client belongs to a team (see TEAM_FORMAT.md). Never stored in data.json.
+    var teamID: UUID?
 }
 
 struct Project: Identifiable, Codable, Hashable {
@@ -45,6 +47,9 @@ struct Project: Identifiable, Codable, Hashable {
     var notes: String = ""
     var archived: Bool = false
     var createdAt: Date = Date()
+    /// Set when the project belongs to a team. Team projects, their tasks and entries live in
+    /// Support/teams/<teamID>/ and never in data.json or the personal sync folder.
+    var teamID: UUID?
 }
 
 struct TaskItem: Identifiable, Codable, Hashable {
@@ -111,9 +116,12 @@ struct TimeEntry: Identifiable, Codable, Hashable {
     var rating: Int?
     /// Labels for this session only; the task's tags apply as well.
     var tags: [String] = []
+    /// Team entries only: who logged the time and in which job role.
+    var memberID: UUID?
+    var roleID: UUID?
 
     private enum CodingKeys: String, CodingKey {
-        case id, taskID, start, end, note, billed, paid, diary, rating, tags
+        case id, taskID, start, end, note, billed, paid, diary, rating, tags, memberID, roleID
     }
     var reportSeconds: TimeInterval?
     var isRunning: Bool { end == nil }
@@ -138,6 +146,8 @@ struct TimeEntry: Identifiable, Codable, Hashable {
         diary = try c.decodeIfPresent(String.self, forKey: .diary) ?? ""
         rating = try c.decodeIfPresent(Int.self, forKey: .rating)
         tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        memberID = try c.decodeIfPresent(UUID.self, forKey: .memberID)
+        roleID = try c.decodeIfPresent(UUID.self, forKey: .roleID)
     }
 
     func rawDuration(now: Date = Date()) -> TimeInterval {

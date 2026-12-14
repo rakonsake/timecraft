@@ -198,6 +198,7 @@ private struct RunningCard: View {
                 }
                 ProgressView(value: focus.progress(now: clock.now))
             }
+            TeamRolePicker(entryID: entry.id)
             TextField("Note", text: Binding(
                 get: { store.entry(entry.id)?.note ?? "" },
                 set: { v in store.updateEntry(entry.id) { $0.note = v } }

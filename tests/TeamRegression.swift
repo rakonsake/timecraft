@@ -1,0 +1,226 @@
+import Foundation
+import CryptoKit
+
+/// Team Space checks: signatures, permissions, the deterministic fold, and that team records never
+/// reach data.json or the personal sync folder.
+enum TeamRegression {
+    struct Dev {
+        let id = UUID().uuidString.lowercased()
+        let key = TeamCrypto.newKey()
+        var pub: String { TeamCrypto.publicKeyString(key) }
+        var seq = 0
+    }
+
+    static let enc: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }()
+
+    static func line<T: Encodable>(_ dev: inout Dev, _ member: UUID?, _ kind: String, _ id: String, _ t: Double, _ rec: T?) -> TeamLine {
+        var f: [String: Any] = ["d": dev.id, "k": kind, "id": id, "t": t]
+        if let member { f["m"] = member.uuidString.lowercased() }
+        if let rec { f["rec"] = try! JSONSerialization.jsonObject(with: enc.encode(rec)) } else { f["del"] = true }
+        let payload = TeamCrypto.payload(f)!
+        let env = TeamCrypto.envelope(payload, key: dev.key)!
+        let opened = TeamCrypto.open(Data(env.utf8))!
+        precondition(TeamCrypto.verify(opened.payload, signature: opened.sig, key: dev.pub))
+        dev.seq += 1
+        return TeamLine(fields: opened.fields, device: dev.id, key: dev.pub, seq: dev.seq)!
+    }
+
+    static func del(_ dev: inout Dev, _ member: UUID?, _ kind: String, _ id: String, _ t: Double) -> TeamLine {
+        line(dev, member, kind, id, t, Optional<Client>.none)
+    }
+
+    static func lid(_ u: UUID) -> String { u.uuidString.lowercased() }
+
+    static func run() throws {
+        // Signatures
+        let k = TeamCrypto.newKey()
+        let p = "{\"a\":1}"
+        let sig = TeamCrypto.sign(p, with: k)!
+        precondition(TeamCrypto.verify(p, signature: sig, key: TeamCrypto.publicKeyString(k)))
+        precondition(!TeamCrypto.verify("{\"a\":2}", signature: sig, key: TeamCrypto.publicKeyString(k)))
+        precondition(!TeamCrypto.verify(p, signature: sig, key: TeamCrypto.publicKeyString(TeamCrypto.newKey())))
+        print("PASS team signatures verify and reject changes")
+
+        var owner = Dev(), nokDev = Dev(), artDev = Dev(), stranger = Dev(), nokPhone = Dev()
+        let ownerID = UUID(), nokID = UUID(), artID = UUID()
+        let g = TeamGenesis(teamID: UUID(), name: "Studio", ownerID: ownerID, ownerName: "Owner", ownerDevice: owner.id,
+                            ownerDeviceName: "Mac", key: owner.pub, created: 1)
+        let gText = g.encoded(signedWith: owner.key)!
+        precondition(TeamGenesis.parse(Data(gText.utf8)) == g)
+        precondition(TeamGenesis.parse(Data(gText.replacingOccurrences(of: "Studio", with: "Evil").utf8)) == nil)
+        print("PASS team.json is self-signed")
+
+        let project = Project(name: "Website")
+        let other = Project(name: "Logo")
+        var task = TaskItem(projectID: project.id, name: "Wireframes")
+        task.createdAt = Date(timeIntervalSince1970: 0)
+        let designer = TeamRole(name: "Designer")
+        var nok = TeamMember(id: nokID, name: "Nok")
+        nok.level = .member
+        var art = TeamMember(id: artID, name: "Art")
+        art.level = .admin
+
+        var lines: [TeamLine] = []
+        lines.append(line(&owner, ownerID, "project", lid(project.id), 10, project))
+        lines.append(line(&owner, ownerID, "project", lid(other.id), 10.5, other))
+        lines.append(line(&owner, ownerID, "role", lid(designer.id), 11, designer))
+        lines.append(line(&owner, ownerID, "task", lid(task.id), 12, task))
+        lines.append(line(&owner, ownerID, "member", lid(nokID), 13, nok))
+        lines.append(line(&owner, ownerID, "device", nokDev.id, 14, TeamDevice(id: nokDev.id, memberID: nokID, key: nokDev.pub, name: "Nok's Mac")))
+        lines.append(line(&owner, ownerID, "assign", TeamAssign.key(project.id, nokID), 15,
+                          TeamAssign(projectID: project.id, memberID: nokID, access: .contributor, roleID: designer.id)))
+        // Art is made admin at t=100 by the owner, but Art's Mac clock is behind: Art approves a device at t=50.
+        lines.append(line(&owner, ownerID, "member", lid(artID), 100, art))
+        lines.append(line(&owner, ownerID, "device", artDev.id, 101, TeamDevice(id: artDev.id, memberID: artID, key: artDev.pub, name: "Art's Mac")))
+        var mint = TeamMember(id: UUID(), name: "Mint")
+        mint.level = .viewer
+        var mintDev = Dev()
+        lines.append(line(&artDev, artID, "member", lid(mint.id), 49, mint))
+        lines.append(line(&artDev, artID, "device", mintDev.id, 50, TeamDevice(id: mintDev.id, memberID: mint.id, key: mintDev.pub, name: "Mint")))
+
+        var entry = TimeEntry(taskID: task.id, start: Date(timeIntervalSince1970: 1000), end: Date(timeIntervalSince1970: 4600), note: "draft")
+        entry.memberID = nokID
+        entry.roleID = designer.id
+        entry.diary = "private"
+        lines.append(line(&nokDev, nokID, "entry", lid(entry.id), 200, entry))
+        // Nok forges an entry in the owner's name, edits the project, and signs as a device nobody approved.
+        var forged = TimeEntry(taskID: task.id, start: Date(timeIntervalSince1970: 1000), end: Date(timeIntervalSince1970: 90000))
+        forged.memberID = ownerID
+        lines.append(line(&nokDev, nokID, "entry", lid(forged.id), 201, forged))
+        var renamed = project
+        renamed.name = "Hacked"
+        lines.append(line(&nokDev, nokID, "project", lid(project.id), 202, renamed))
+        var strangerEntry = entry
+        strangerEntry.id = UUID()
+        lines.append(line(&stranger, nokID, "entry", lid(strangerEntry.id), 203, strangerEntry))
+        // An owner entry; Nok tries to take it over with an older clock and to delete it.
+        var ownerEntry = TimeEntry(taskID: task.id, start: Date(timeIntervalSince1970: 2000), end: Date(timeIntervalSince1970: 2600))
+        ownerEntry.memberID = ownerID
+        lines.append(line(&owner, ownerID, "entry", lid(ownerEntry.id), 300, ownerEntry))
+        var takeover = ownerEntry
+        takeover.memberID = nokID
+        takeover.end = Date(timeIntervalSince1970: 99999)
+        lines.append(line(&nokDev, nokID, "entry", lid(ownerEntry.id), 5, takeover))
+        lines.append(del(&nokDev, nokID, "entry", lid(ownerEntry.id), 400))
+        // Nok logs time on a project they are not on.
+        let otherTask = TaskItem(projectID: other.id, name: "Icons")
+        lines.append(line(&owner, ownerID, "task", lid(otherTask.id), 16, otherTask))
+        var offProject = TimeEntry(taskID: otherTask.id, start: Date(timeIntervalSince1970: 5000), end: Date(timeIntervalSince1970: 5600))
+        offProject.memberID = nokID
+        lines.append(line(&nokDev, nokID, "entry", lid(offProject.id), 210, offProject))
+        // Nok adds a phone with its consent proof, and tries to claim a device that never agreed.
+        var phone = TeamDevice(id: nokPhone.id, memberID: nokID, key: nokPhone.pub, name: "Phone")
+        phone.proof = TeamCrypto.sign(TeamDevice.proofText(team: g.teamID, member: nokID, device: nokPhone.id), with: nokPhone.key)
+        lines.append(line(&nokDev, nokID, "device", nokPhone.id, 220, phone))
+        let victim = Dev()
+        lines.append(line(&nokDev, nokID, "device", victim.id, 221, TeamDevice(id: victim.id, memberID: nokID, key: victim.pub, name: "Not mine")))
+
+        let s = TeamFold.fold(genesis: g, lines: lines)
+        precondition(s.projects[project.id]?.name == "Website" && s.projects[project.id]?.teamID == g.teamID)
+        precondition(s.entries[TeamState.entryKey(entry.id, nokID)]?.diary == "")
+        precondition(s.entries[TeamState.entryKey(entry.id, nokID)]?.roleID == designer.id)
+        precondition(s.entries.values.allSatisfy { $0.id != forged.id && $0.id != strangerEntry.id && $0.id != offProject.id })
+        precondition(s.entries[TeamState.entryKey(ownerEntry.id, ownerID)]?.end == ownerEntry.end)
+        precondition(s.entries[TeamState.entryKey(ownerEntry.id, nokID)] == nil, "Nok's deletion removes only Nok's own copy")
+        print("PASS team rejects forged, unapproved, off-project and taken-over entries")
+        precondition(s.members[mint.id]?.level == .viewer && s.devices[mintDev.id]?.memberID == mint.id)
+        print("PASS team accepts an admin's approval signed with a slow clock")
+        precondition(s.devices[nokPhone.id]?.memberID == nokID && s.devices[victim.id] == nil)
+        print("PASS team device self-approval needs the new device's consent")
+        precondition(s.access(nokID, project: project.id) == .contributor && s.access(nokID, project: other.id) == nil)
+        precondition(s.access(artID, project: other.id) == .manager)
+
+        // Determinism: any order of the same lines gives the same state.
+        for _ in 0..<5 {
+            let t = TeamFold.fold(genesis: g, lines: lines.shuffled())
+            precondition(t.entries.keys.sorted() == s.entries.keys.sorted() && t.members.keys.sorted { $0.uuidString < $1.uuidString } == s.members.keys.sorted { $0.uuidString < $1.uuidString })
+            precondition(t.devices.keys.sorted() == s.devices.keys.sorted() && t.rejected.count == s.rejected.count)
+        }
+        print("PASS team fold does not depend on line order")
+
+        // Managers: may add contributors, not managers; contributors may not assign.
+        var more = lines
+        more.append(line(&owner, ownerID, "assign", TeamAssign.key(other.id, nokID), 500, TeamAssign(projectID: other.id, memberID: nokID, access: .manager, roleID: nil)))
+        let mintAssign = TeamAssign(projectID: other.id, memberID: mint.id, access: .contributor, roleID: nil)
+        more.append(line(&nokDev, nokID, "assign", mintAssign.id, 501, mintAssign))
+        let mintMgr = TeamAssign(projectID: other.id, memberID: mint.id, access: .manager, roleID: nil)
+        more.append(line(&nokDev, nokID, "assign", mintMgr.id, 502, mintMgr))
+        let selfOnWebsite = TeamAssign(projectID: project.id, memberID: nokID, access: .manager, roleID: nil)
+        more.append(line(&nokDev, nokID, "assign", selfOnWebsite.id, 503, selfOnWebsite))
+        let m2 = TeamFold.fold(genesis: g, lines: more)
+        precondition(m2.assigns[mintAssign.id]?.access == .contributor)
+        precondition(m2.access(nokID, project: project.id) == .contributor)
+        // A manager adds tasks; a viewer cannot log time.
+        let mgrTask = TaskItem(projectID: other.id, name: "Review")
+        more.append(line(&nokDev, nokID, "task", lid(mgrTask.id), 600, mgrTask))
+        var viewerEntry = TimeEntry(taskID: mgrTask.id, start: Date(timeIntervalSince1970: 7000), end: Date(timeIntervalSince1970: 7600))
+        viewerEntry.memberID = mint.id
+        more.append(line(&mintDev, mint.id, "entry", lid(viewerEntry.id), 601, viewerEntry))
+        let m3 = TeamFold.fold(genesis: g, lines: more)
+        precondition(m3.tasks[mgrTask.id] != nil && m3.entries.values.allSatisfy { $0.id != viewerEntry.id })
+        print("PASS team project managers, contributors and viewers")
+
+        // Removal: lines after it are refused, earlier time stays. Admins cannot touch the owner.
+        var removed = nok
+        removed.level = .removed
+        var later = lines
+        later.append(line(&owner, ownerID, "member", lid(nokID), 1000, removed))
+        var afterRemoval = entry
+        afterRemoval.id = UUID()
+        later.append(line(&nokDev, nokID, "entry", lid(afterRemoval.id), 1001, afterRemoval))
+        var demoteOwner = TeamMember(id: ownerID, name: "Owner")
+        demoteOwner.level = .viewer
+        later.append(line(&artDev, artID, "member", lid(ownerID), 1002, demoteOwner))
+        let r = TeamFold.fold(genesis: g, lines: later)
+        precondition(r.entries[TeamState.entryKey(entry.id, nokID)] != nil && r.entries[TeamState.entryKey(afterRemoval.id, nokID)] == nil)
+        precondition(r.members[ownerID]?.level == .owner)
+        print("PASS team removal keeps earlier time, refuses later, owner stays owner")
+
+        // Lock period.
+        var lockSettings = TeamSettings(name: "Studio")
+        lockSettings.lockDays = 7
+        var locked = lines
+        locked.append(line(&owner, ownerID, "team", lid(g.teamID), 700, lockSettings))
+        var edit = entry
+        edit.note = "changed much later"
+        locked.append(line(&nokDev, nokID, "entry", lid(entry.id), 1000 + 30 * 86400, edit))
+        let lk = TeamFold.fold(genesis: g, lines: locked)
+        precondition(lk.entries[TeamState.entryKey(entry.id, nokID)]?.note == "draft")
+        print("PASS team lock period")
+
+        // Visibility.
+        var hidden = TeamSettings(name: "Studio")
+        hidden.membersSeeAll = false
+        var vis = lines
+        vis.append(line(&owner, ownerID, "team", lid(g.teamID), 700, hidden))
+        let v = TeamFold.fold(genesis: g, lines: vis)
+        precondition(v.visibleEntries(for: nokID).allSatisfy { $0.memberID == nokID })
+        precondition(v.visibleEntries(for: ownerID).count == v.entries.count)
+        print("PASS team visibility setting")
+
+        // Team records stay out of data.json and the personal sync.
+        var d = AppData()
+        var tp = Project(name: "Team project")
+        tp.teamID = g.teamID
+        let tt = TaskItem(projectID: tp.id, name: "Team task")
+        let pp = Project(name: "Personal")
+        let pt = TaskItem(projectID: pp.id, name: "Mine")
+        d.projects = [tp, pp]
+        d.tasks = [tt, pt]
+        d.entries = [TimeEntry(taskID: tt.id, start: Date(), end: Date()), TimeEntry(taskID: pt.id, start: Date(), end: Date())]
+        let personal = Store.personal(d)
+        precondition(personal.projects.map(\.id) == [pp.id] && personal.tasks.map(\.id) == [pt.id] && personal.entries.count == 1)
+        let slice = Store.teamSlice(d, team: g.teamID)
+        precondition(slice.projects.map(\.id) == [tp.id] && slice.entries.count == 1)
+        let merged = Store.merge(slice, into: personal)
+        precondition(merged.projects.count == 2 && merged.entries.count == 2)
+        let json = String(decoding: try Store.encoder.encode(personal), as: UTF8.self)
+        precondition(!json.contains("teamID") && !json.contains("memberID"))
+        print("PASS team records are kept out of data.json")
+    }
+}

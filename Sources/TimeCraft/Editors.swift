@@ -65,7 +65,7 @@ struct ProjectEditor: View {
                     TextField("Name", text: $draft.name)
                     Picker("Client", selection: $draft.clientID) {
                         Text("No client").tag(UUID?.none)
-                        ForEach(store.sortedClients) { c in Text(c.name).tag(UUID?.some(c.id)) }
+                        ForEach(store.sortedClients.filter { $0.teamID == draft.teamID }) { c in Text(c.name).tag(UUID?.some(c.id)) }
                     }
                     HStack {
                         Text("Color")
@@ -100,11 +100,16 @@ struct ProjectEditor: View {
                 Section {
                     TextField("Notes", text: $draft.notes, axis: .vertical).lineLimit(3...6)
                 }
+                ProjectTeamSection(draft: $draft, isNew: store.project(draft.id) == nil)
             }
             .formStyle(.grouped)
-            SheetButtons(canSave: !draft.name.trimmingCharacters(in: .whitespaces).isEmpty) { store.upsert(draft) }
+            SheetButtons(canSave: !draft.name.trimmingCharacters(in: .whitespaces).isEmpty) {
+                // A personal client cannot be used by a team project: the team would not have it.
+                if draft.teamID != nil, let c = store.client(draft.clientID), c.teamID != draft.teamID { draft.clientID = nil }
+                store.upsert(draft)
+            }
         }
-        .frame(width: 480, height: 600)
+        .frame(width: 480, height: 640)
     }
 }
 
@@ -218,6 +223,14 @@ struct EntryEditor: View {
                 }
                 TextField("Note", text: $draft.note, axis: .vertical).lineLimit(2...5)
                 TagField(title: "Session tags", tags: $draft.tags)
+                if let team = store.teamID(forTask: draft.taskID), let s = TeamManager.shared.space(team)?.state {
+                    Picker("Role", selection: $draft.roleID) {
+                        Text("No role").tag(UUID?.none)
+                        ForEach(s.roles.values.filter { !$0.archived || $0.id == draft.roleID }.sorted { $0.name < $1.name }) { r in
+                            Text(r.name).tag(UUID?.some(r.id))
+                        }
+                    }
+                }
                 if let taskTags = store.task(draft.taskID)?.tags, !taskTags.isEmpty {
                     LabeledContent("Task tags", value: taskTags.map { "#" + $0 }.joined(separator: " "))
                 }

@@ -683,5 +683,6 @@ import SwiftUI
         TimerControl.start(taskID: e.taskID)
         precondition(!FocusEngine.shared.isActive && store.runningEntries.count == 1)
         print("PASS disabled Focus starts plain timer")
+        try TeamRegression.run()
     }
 }

@@ -17,6 +17,7 @@ struct SettingsView: View {
             focusTab.tabItem { Label("Focus", systemImage: "timer") }
             menuBar.tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
             SyncSettingsView().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+            TeamsSettingsView().tabItem { Label("Teams", systemImage: "person.2") }
             dataTab.tabItem { Label("Data", systemImage: "externaldrive") }
         }
         .frame(width: 690, height: 610) }
