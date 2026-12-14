@@ -23,6 +23,12 @@ internal static class Dialogs
         return new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local));
     }
 
+    static bool SameMinute(DateTimeOffset recorded, DateTimeOffset picked)
+    {
+        var r = recorded.ToLocalTime();
+        return Combine(r, r.TimeOfDay) == picked;
+    }
+
     static async Task<bool> GuardReadOnly()
     {
         if (!Tr.ReadOnly) return false;
@@ -106,8 +112,9 @@ internal static class Dialogs
         if (task.SelectedIndex < 0) return;
         var (ns, ne) = Times();
         e.TaskId = choices[task.SelectedIndex].Id;
-        e.Start = ns;
-        e.End = ne;
+        // The pickers show minutes only: keep the recorded seconds unless the person moved the time.
+        e.Start = SameMinute(e.Start, ns) ? e.Start : ns;
+        e.End = e.End is { } oldEnd && ne is { } newEnd && SameMinute(oldEnd, newEnd) ? oldEnd : ne;
         e.Note = note.Text.Trim();
         e.Tags = Tags.Parse(tags.Text);
         e.Paid = paid.IsChecked == true;
