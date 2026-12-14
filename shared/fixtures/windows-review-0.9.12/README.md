@@ -19,3 +19,7 @@ Run `python3 verify.py` with Python 3 and the cryptography package. The script c
 7. Track remaining parity work explicitly, including backup/recovery, encrypted .tcvault transfer (separate TC01 format), session attachments, report PDF output, accessibility, and Thai dates. These fixtures do not establish feature parity or real OneDrive behavior.
 
 References: [Mac source](https://github.com/rakonsake/timecraft/tree/v0.9.12/Sources/TimeCraft), [Windows App SDK deployment](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps), [Windows filenames](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+
+## Short paths
+
+The three `.tcf` revisions are stored as `tcf/1.tcf`..`tcf/3.tcf` so that a clone and a test build stay under the Windows 260-character path limit. `tcf/NAMES.txt` gives each file's real name in a sync folder: `TimeCraft Sync/Encrypted Attachments/<entry UUID>/<tag>-<ms>-<rev>-<parent>.tcf`. The bytes are unchanged. `verify.py` and `TimeCraft.Core.Tests` read them through that map (the tests also rebuild the real layout in a temporary folder).

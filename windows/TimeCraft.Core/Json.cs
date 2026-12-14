@@ -49,7 +49,7 @@ public static class TcJson
     public static string Pretty<T>(T value)
     {
         var node = Sort(JsonSerializer.SerializeToNode(value, Options));
-        return node?.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) ?? "null";
+        return node?.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) ?? "null";
     }
 
     static JsonNode? Sort(JsonNode? node)

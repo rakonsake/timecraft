@@ -62,7 +62,8 @@ The `.tcvault` transfer format (TC01) is separate and comes later.
 
 ## Compatibility testing
 
-1. `TimeCraft.Core.Tests` reads the macOS fixtures: `data.json` load and lossless round trip, unknown fields, record bytes identical to the Mac's lines, joining the Mac folder, diary rules, line format, partial lines, the mass-deletion cases 20/30, 21/42, 21/41, an unreadable store, the key verifier and a wrong passphrase, all three `.tcf` revisions (names, bytes, removal, edges, name tags), tampering, and Windows file names.
+1. `TimeCraft.Core.Tests` reads the macOS fixtures: `data.json` load and lossless round trip, unknown fields, record bytes identical to the Mac's lines, joining the Mac folder, diary rules, line format, partial lines, the mass-deletion cases 20/30, 21/42, 21/41, an unreadable store, the key verifier and a wrong passphrase, all three `.tcf` revisions (names, bytes, removal, edges, name tags), tampering, Windows file names (reserved and console device names, case and NFC/NFD collisions), backup names under th-TH/ar-SA/fa-IR calendars, LF line endings, and a log that starts with a BOM.
+   The fixture `.tcf` files are stored under short names (`tcf/NAMES.txt` maps them) because their real paths pass the 260-character limit in a Windows clone; CI fails if any repository path exceeds 120 characters.
 2. Windows → other implementations: with `TC_EXPORT_DIR` set, the tests write a `.tcf`, its name tag and a bplist; `tools/cross_check.py` opens them with Python `cryptography` and `plistlib`. Next step: the macOS CI job opens the same files with the unmodified Swift code.
 3. Real data never touches sync until both directions pass. The fixture passphrase and salt are public and must never be reused.
 

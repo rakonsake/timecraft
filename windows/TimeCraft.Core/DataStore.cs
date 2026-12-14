@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -64,7 +65,7 @@ public sealed class DataStore
     public string BackupNow()
     {
         Directory.CreateDirectory(BackupsFolder);
-        var dest = Path.Combine(BackupsFolder, $"data-{DateTime.Now:yyyy-MM-dd_HHmmss}.json");
+        var dest = Path.Combine(BackupsFolder, "data-" + DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture) + ".json");
         if (File.Exists(FilePath)) File.Copy(FilePath, dest, overwrite: true);
         foreach (var old in Directory.GetFiles(BackupsFolder, "*.json").OrderByDescending(f => f, StringComparer.Ordinal).Skip(30))
             File.Delete(old);

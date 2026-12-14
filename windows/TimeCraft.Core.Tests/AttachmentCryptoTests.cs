@@ -5,8 +5,7 @@ namespace TimeCraft.Core.Tests;
 
 public class AttachmentCryptoTests
 {
-    static string[] TcfFiles => Directory.GetFiles(Path.Combine(Fixtures.Encrypted, Fixtures.EntryId.ToString("D").ToUpperInvariant()), "*.tcf")
-        .OrderBy(f => AttachmentCrypto.ParseFileName(Path.GetFileName(f))!.Value.Millis).ToArray();
+    static string[] TcfFiles => Fixtures.MacTcf.Select(t => t.Path).ToArray();
 
     [Fact]
     public void Passphrase_opens_the_Mac_verifier_and_a_wrong_one_does_not()
@@ -25,7 +24,7 @@ public class AttachmentCryptoTests
         var parent = "none";
         for (var i = 0; i < 3; i++)
         {
-            var parts = AttachmentCrypto.ParseFileName(Path.GetFileName(files[i]))!.Value;
+            var parts = AttachmentCrypto.ParseFileName(Fixtures.MacTcf[i].RealName)!.Value;
             Assert.Equal(parent, parts.Parent);
             Assert.Equal(i == 2 ? 'x' : 'r', parts.Revision[0]);
 
@@ -38,6 +37,20 @@ public class AttachmentCryptoTests
             Assert.Equal([parts.Revision, parts.Parent], s.Edges![0]);
             parent = parts.Revision;
         }
+    }
+
+    [Fact]
+    public void Real_Mac_layout_with_long_paths_is_readable()
+    {
+        // The rebuilt folder exceeds 260 characters on most Windows machines; .NET handles that at run time.
+        using var tmp = new Fixtures.TempDir();
+        var deep = Path.Combine(tmp.Path, new string('d', 60), new string('e', 60));
+        var folder = Fixtures.MacSyncFolderIn(deep);
+        var files = Directory.GetFiles(Path.Combine(folder, "Encrypted Attachments", Fixtures.EntryId.ToString("D").ToUpperInvariant()), "*.tcf")
+            .OrderBy(f => AttachmentCrypto.ParseFileName(Path.GetFileName(f))!.Value.Millis).ToArray();
+        Assert.Equal(3, files.Length);
+        Assert.Equal(Fixtures.MacTcf.Select(t => t.RealName), files.Select(Path.GetFileName));
+        Assert.Equal("รายงาน ไทย.txt", AttachmentCrypto.Open(File.ReadAllBytes(files[1]), Fixtures.EntryId, Fixtures.Key).Name);
     }
 
     [Fact]

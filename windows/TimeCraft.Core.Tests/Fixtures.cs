@@ -15,6 +15,23 @@ static class Fixtures
     public static string MacLog => Path.Combine(SyncFolder, MacDevice + ".jsonl");
     public static string Encrypted => Path.Combine(SyncFolder, "Encrypted Attachments");
 
+    /// <summary>The Mac's .tcf revisions in order: stored under short names, with their real file names.</summary>
+    public static IReadOnlyList<(string Path, string RealName)> MacTcf =>
+        File.ReadAllLines(System.IO.Path.Combine(Root, "tcf", "NAMES.txt")).Where(l => l.Length > 0)
+            .Select(l => l.Split(' ', 2))
+            .Select(p => (System.IO.Path.Combine(Root, "tcf", p[0]), System.IO.Path.GetFileName(p[1]))).ToList();
+
+    /// <summary>Rebuilds the Mac's sync folder, with real .tcf names, under <paramref name="parent"/>.</summary>
+    public static string MacSyncFolderIn(string parent)
+    {
+        var folder = System.IO.Path.Combine(parent, RecordSync.FolderName);
+        CopyDirectory(SyncFolder, folder);
+        var dir = System.IO.Path.Combine(folder, "Encrypted Attachments", EntryId.ToString("D").ToUpperInvariant());
+        Directory.CreateDirectory(dir);
+        foreach (var (path, real) in MacTcf) File.Copy(path, System.IO.Path.Combine(dir, real));
+        return folder;
+    }
+
     static byte[]? key;
     public static byte[] Key => key ??= AttachmentCrypto.DeriveKey(Passphrase,
         AttachmentCrypto.ReadKeyFile(File.ReadAllBytes(Path.Combine(Encrypted, "attachments-key.json"))).Salt);

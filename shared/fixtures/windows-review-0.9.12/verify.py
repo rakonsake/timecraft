@@ -34,11 +34,15 @@ except InvalidTag:
     print("PASS verifier and wrong password")
 else:
     raise ValueError("Wrong password accepted")
-files = sorted((enc/uid).glob("*.tcf"))
+# The .tcf files are stored as tcf/1.tcf..3.tcf to keep paths short on Windows (MAX_PATH);
+# tcf/NAMES.txt maps each one to its real name, <entry UUID>/<tag>-<ms>-<rev>-<parent>.tcf
+names = [l.split(" ", 1) for l in (root/"tcf"/"NAMES.txt").read_text("utf-8").splitlines() if l]
+files = [(root/"tcf"/short, Path(real)) for short, real in names]
 assert len(files)==3
 parent = 'none'
-for i, f in enumerate(files,1):
-    tag, ms, rev, prev = f.stem.split("-")
+for i, (f, real) in enumerate(files,1):
+    assert real.parent.name == uid
+    tag, ms, rev, prev = real.stem.split("-")
     assert prev==parent and rev[0]==('x' if i==3 else 'r')
     data=f.read_bytes()
     assert data[:4]==b'TCF1'

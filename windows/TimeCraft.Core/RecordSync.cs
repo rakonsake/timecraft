@@ -86,6 +86,7 @@ public sealed class RecordSync
     /// <summary>The picked folder itself if it is the sync folder or already holds change files; otherwise "TimeCraft Sync" inside it.</summary>
     public static string SyncFolderFor(string picked)
     {
+        picked = Path.TrimEndingDirectorySeparator(Path.GetFullPath(picked));
         if (Path.GetFileName(Path.TrimEndingDirectorySeparator(picked)) == FolderName) return picked;
         if (Directory.Exists(picked) && Directory.EnumerateFiles(picked, "*.jsonl").Any()) return picked;
         return Path.Combine(picked, FolderName);
@@ -303,7 +304,7 @@ public sealed class RecordSync
             foreach (var raw in SplitLines(chunk))
             {
                 JsonObject? obj;
-                try { obj = JsonNode.Parse(raw) as JsonObject; } catch (JsonException) { continue; }
+                try { obj = JsonNode.Parse(raw.TrimStart('\uFEFF')) as JsonObject; } catch (JsonException) { continue; }
                 if (obj is null) continue;
                 if (obj.ContainsKey("hdr"))
                 {
