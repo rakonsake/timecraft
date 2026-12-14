@@ -102,6 +102,7 @@ struct TeamDashboardView: View {
     @State private var grouping: TeamGrouping = .member
     @State private var showMembers = false
     @State private var showSettings = false
+    @State private var showShared = false
 
     var body: some View {
         Group {
@@ -116,6 +117,7 @@ struct TeamDashboardView: View {
         .navigationTitle(space.name)
         .sheet(isPresented: $showMembers) { TeamMembersSheet(space: space) }
         .sheet(isPresented: $showSettings) { TeamSettingsSheet(space: space) }
+        .sheet(isPresented: $showShared) { SharedWorkSheet(space: space) }
     }
 
     private func waiting(_ text: String, code: String?) -> some View {
@@ -133,6 +135,11 @@ struct TeamDashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var canLogAnything: Bool {
+        guard let s = space.state, let me = space.me else { return false }
+        return s.projects.keys.contains { s.access(me, project: $0)?.canLog == true }
+    }
+
     private var pickers: some View {
         Group {
             Picker("Period", selection: $period) { ForEach(TeamPeriod.allCases) { Text($0.rawValue).tag($0) } }
@@ -146,6 +153,9 @@ struct TeamDashboardView: View {
         Group {
             Button { export(inRange, s) } label: { Label("Export CSV…", systemImage: "square.and.arrow.up") }
                 .disabled(inRange.isEmpty).fixedSize()
+            if canLogAnything {
+                Button { showShared = true } label: { Label("Log Shared Work…", systemImage: "person.3") }.fixedSize()
+            }
             Button { showMembers = true } label: { Label("People & Roles", systemImage: "person.2") }.fixedSize()
             if space.isAdmin {
                 Button { showSettings = true } label: { Label("Team Settings", systemImage: "gearshape") }.fixedSize()
@@ -174,6 +184,21 @@ struct TeamDashboardView: View {
                 }
                 if let err = space.lastError {
                     Label(err, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).readingFont(-1)
+                }
+                if !space.sharedAdded.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Label("Added to your time", systemImage: "person.3.fill").fontWeight(.semibold)
+                            Spacer()
+                            Button("OK") { space.sharedAdded = [] }
+                        }
+                        ForEach(space.sharedAdded) { w in
+                            Text(sharedLine(w, s)).readingFont(-1)
+                        }
+                        Text("Not there? Delete the entry in Time Entries; it will not come back.").readingFont(-2).foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.10)))
                 }
                 // One row when it fits; otherwise the buttons move under the pickers instead of being cut off.
                 ViewThatFits(in: .horizontal) {
@@ -291,6 +316,13 @@ struct TeamDashboardView: View {
                 }
             }
         }
+    }
+
+    private func sharedLine(_ w: TeamSharedWork, _ s: TeamState) -> String {
+        let who = s.members[w.organizer]?.name ?? "Someone"
+        let task = s.tasks[w.taskID].map { t in (s.projects[t.projectID]?.name ?? "") + " › " + t.name } ?? "—"
+        let when = w.start.formatted(date: .abbreviated, time: .shortened) + "–" + w.end.formatted(date: .omitted, time: .shortened)
+        return "\(who): \(task), \(when)" + (w.note.isEmpty ? "" : " — " + w.note)
     }
 
     private func export(_ entries: [TimeEntry], _ s: TeamState) {
@@ -597,6 +629,76 @@ struct MemberEditor: View {
     }
 }
 
+/// Work done together (a meeting, an event, an errand): logged once for everyone or the people chosen.
+struct SharedWorkSheet: View {
+    @ObservedObject var space: TeamSpace
+    @Environment(\.dismiss) private var dismiss
+    @State private var taskID: UUID?
+    @State private var start = Calendar.current.date(byAdding: .hour, value: -1, to: Date())!
+    @State private var end = Date()
+    @State private var note = ""
+    @State private var everyone = true
+    @State private var chosen: Set<UUID> = []
+    @State private var error: String?
+
+    private var tasks: [(id: UUID, label: String)] {
+        guard let s = space.state, let me = space.me else { return [] }
+        return s.tasks.values.filter { !$0.completed && s.access(me, project: $0.projectID)?.canLog == true }
+            .map { t in (t.id, (s.projects[t.projectID]?.name ?? "") + " › " + t.name) }
+            .sorted { $0.label.localizedCompare($1.label) == .orderedAscending }
+    }
+
+    /// People who can log time on the task's project (Viewers cannot).
+    private var people: [TeamMember] {
+        guard let s = space.state, let t = taskID.flatMap({ s.tasks[$0] }) else { return [] }
+        return s.members.values.filter { $0.removedAt == nil && s.access($0.id, project: t.projectID)?.canLog == true }
+            .sorted { $0.name < $1.name }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Text("For work done together, such as a meeting, an event or an errand. Each person's TimeCraft adds this time to their own entries; anyone can delete theirs.")
+                    .readingFont(-2).foregroundStyle(.secondary)
+                Picker("Task", selection: $taskID) {
+                    Text("Choose…").tag(UUID?.none)
+                    ForEach(tasks, id: \.id) { Text($0.label).tag(UUID?.some($0.id)) }
+                }
+                DatePicker("Start", selection: $start)
+                DatePicker("End", selection: $end)
+                TextField("Note", text: $note)
+                Toggle("Everyone on this project", isOn: $everyone)
+                if !everyone {
+                    ForEach(people) { m in
+                        Toggle(m.name + (m.id == space.me ? " (you)" : ""), isOn: Binding(
+                            get: { m.id == space.me || chosen.contains(m.id) },
+                            set: { on in if on { chosen.insert(m.id) } else { chosen.remove(m.id) } }))
+                            .disabled(m.id == space.me)
+                    }
+                }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            .formStyle(.grouped)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Log for \(everyone ? people.count : chosen.subtracting([space.me ?? UUID()]).count + 1)") {
+                    guard let taskID else { return }
+                    do {
+                        try space.logSharedWork(taskID: taskID, start: start, end: end, note: note,
+                                                people: everyone ? people.map(\.id) : Array(chosen))
+                        dismiss()
+                    } catch { self.error = error.localizedDescription }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(taskID == nil || end <= start)
+            }
+            .padding()
+        }
+        .frame(width: 480, height: 520)
+    }
+}
+
 struct TeamSettingsSheet: View {
     @ObservedObject var space: TeamSpace
     @State private var draft = TeamSettings(name: "")
@@ -607,6 +709,7 @@ struct TeamSettingsSheet: View {
             Form {
                 TextField("Team name", text: $draft.name)
                 Toggle("Contributors see everyone's time on their projects", isOn: $draft.membersSeeAll)
+                Toggle("Contributors can add tasks to their projects", isOn: $draft.contributorsAddTasks)
                 Toggle("Show notes to the team", isOn: $draft.notesVisible)
                 Picker("Lock entries older than", selection: $draft.lockDays) {
                     Text("Never").tag(0)

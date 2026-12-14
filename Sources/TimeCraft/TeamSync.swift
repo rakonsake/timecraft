@@ -49,6 +49,8 @@ final class TeamSpace: ObservableObject, Identifiable {
         var base: [String: String] = [:]
         var lastT: Double = 0
         var lastSync: Date?
+        /// Shared work already turned into this person's own entry here (optional: older files lack it).
+        var sharedDone: [String]?
     }
 
     let id: UUID
@@ -60,6 +62,8 @@ final class TeamSpace: ObservableObject, Identifiable {
     @Published var lastError: String?
     @Published private(set) var lastSync: Date?
     @Published private(set) var heldDeletions: Int?
+    /// Shared work someone else logged for this person, added at the last syncs (shown on the dashboard).
+    @Published var sharedAdded: [TeamSharedWork] = []
     /// The last sync could not write this Mac's changes to the team folder.
     private(set) var lastPushFailed = false
     private var allowMassDeleteOnce = false
@@ -472,8 +476,11 @@ final class TeamSpace: ObservableObject, Identifiable {
             guard let e = d.entries.first(where: { $0.id.uuidString.lowercased() == r.id }) ?? s.entries[TeamState.entryKey(UUID(uuidString: r.id) ?? UUID(), me)] else { return del }
             return s.access(me, project: s.project(ofTask: e.taskID))?.canLog == true
         case "task":
-            let pid = d.tasks.first { $0.id.uuidString.lowercased() == r.id }?.projectID ?? s.tasks[UUID(uuidString: r.id) ?? UUID()]?.projectID
-            return s.access(me, project: pid) == .manager
+            let existing = s.tasks[UUID(uuidString: r.id) ?? UUID()]
+            let pid = d.tasks.first { $0.id.uuidString.lowercased() == r.id }?.projectID ?? existing?.projectID
+            if s.access(me, project: pid) == .manager { return true }
+            // The team's setting lets contributors add (not change or delete) tasks.
+            return !del && existing == nil && s.settings.contributorsAddTasks && s.access(me, project: pid)?.canLog == true
         default:
             return false
         }
@@ -499,6 +506,7 @@ final class TeamSpace: ObservableObject, Identifiable {
         // Rebuilding: forget what was last applied, so nothing missing here reads as a deletion.
         if recovering { local.base = [:] }
         if let s = state, me != nil, !store.loadFailed, !recovering {
+            addSharedWork(s)
             let d = store.data
             var changes: [(kind: String, id: String, rec: Data?)] = []
             var reverted = 0
@@ -559,6 +567,52 @@ final class TeamSpace: ObservableObject, Identifiable {
         lastSync = local.lastSync
         saveLocal()
         return true
+    }
+
+    /// Turns shared work that names this person into their own entry (once, with an id that is the
+    /// same on all their devices). An entry they deleted is not added again.
+    private func addSharedWork(_ s: TeamState) {
+        guard let me else { return }
+        let store = Store.shared
+        var d = store.data
+        var done = Set(local.sharedDone ?? [])
+        var added: [TeamSharedWork] = []
+        for w in s.sharedWork.values.sorted(by: { $0.start < $1.start }) where w.attendees.contains(me) {
+            let key = w.id.uuidString.lowercased()
+            guard !done.contains(key), let p = s.project(ofTask: w.taskID), s.access(me, project: p)?.canLog == true,
+                  d.tasks.contains(where: { $0.id == w.taskID }) else { continue }
+            done.insert(key)
+            let eid = TeamSharedWork.entryID(work: w.id, member: me)
+            let slot = TeamState.entryKey(eid, me)
+            guard s.entries[slot] == nil, s.stamps["entry:" + slot] == nil, !d.entries.contains(where: { $0.id == eid }) else { continue }
+            var e = TimeEntry(id: eid, taskID: w.taskID, start: w.start, end: w.end, note: w.note)
+            e.memberID = me
+            e.roleID = s.assigns[TeamAssign.key(p, me)]?.roleID
+            d.entries.append(e)
+            if w.organizer != me { added.append(w) }
+        }
+        local.sharedDone = Array(done).sorted()
+        if !added.isEmpty || d.entries.count != store.data.entries.count {
+            store.data = d
+            sharedAdded = (sharedAdded + added).suffix(20)
+        }
+    }
+
+    /// Logs work done together, once, for the people chosen (this person always included).
+    func logSharedWork(taskID: UUID, start: Date, end: Date, note: String, people: [UUID]) throws {
+        guard let s = state, let me, let p = s.project(ofTask: taskID), s.access(me, project: p)?.canLog == true else {
+            throw TeamError("You can log time only on projects you work on.")
+        }
+        guard end > start else { throw TeamError("The end must be after the start.") }
+        let w = TeamSharedWork(taskID: taskID, start: start, end: end, note: note, organizer: me,
+                               attendees: Array(Set(people + [me])).sorted { $0.uuidString < $1.uuidString })
+        guard write([("shared", w.id.uuidString.lowercased(), rec(w))]) else {
+            throw TeamError(lastError ?? "The team folder could not be written.")
+        }
+        pull()
+        refold()
+        if let s = state { addSharedWork(s) }
+        syncNow()
     }
 
     private func finishRecovery() {
@@ -795,6 +849,14 @@ final class TeamManager: ObservableObject {
         guard let team = p.teamID else { return true }
         guard let space = shared.space(team), let s = space.state else { return false }
         return s.isAdmin(space.me)
+    }
+
+    /// Whether this Mac may add tasks to the project (managers; contributors too when the team allows it).
+    static func canAddTasks(project p: Project) -> Bool {
+        guard let team = p.teamID else { return true }
+        guard let space = shared.space(team), let s = space.state else { return false }
+        let a = s.access(space.me, project: p.id)
+        return a == .manager || (s.settings.contributorsAddTasks && a?.canLog == true)
     }
 
     /// Whether this Mac may add or change tasks in the project (team projects: admins and project managers).

@@ -146,5 +146,26 @@ enum TeamSpaceRegression {
             precondition(abs(teamDuration(entry, s, now: now, in: week) - 3600) < 0.001)
         }
         print("PASS team: an entry across midnight is counted once across days")
+
+        // Shared work becomes this person's own entry once; deleting it does not bring it back.
+        do {
+            let (space, _, t, _, _) = try newTeam("shared")
+            let other = UUID()
+            let start = Date().addingTimeInterval(-3 * 3600)
+            try space.logSharedWork(taskID: t.id, start: start, end: start.addingTimeInterval(1800), note: "Site visit", people: [other])
+            let w = space.state!.sharedWork.values.first!
+            precondition(Set(w.attendees) == Set([other, space.me!]) && w.organizer == space.me)
+            let eid = TeamSharedWork.entryID(work: w.id, member: space.me!)
+            precondition(store.entry(eid)?.note == "Site visit" && store.entry(eid)?.memberID == space.me)
+            precondition(store.data.entries.filter { $0.id == eid }.count == 1)
+            precondition(space.state!.entries[TeamState.entryKey(eid, space.me!)] != nil, "sent to the team")
+            precondition(space.sharedAdded.isEmpty, "no notice for your own shared work")
+            precondition(space.syncNow() && store.data.entries.filter { $0.id == eid }.count == 1)
+            store.data.entries.removeAll { $0.id == eid }
+            store.saveNow()
+            precondition(space.syncNow() && store.entry(eid) == nil)
+            precondition(space.syncNow() && store.entry(eid) == nil, "a deleted shared entry stays deleted")
+        }
+        print("PASS team: shared work is added once and stays deleted")
     }
 }

@@ -121,6 +121,49 @@ struct TeamRole: Codable, Identifiable, Hashable {
     }
 }
 
+/// Work done together (a meeting, an off-site event, a trip to a government office) logged once for
+/// everyone on the project or the people chosen. Entries stay each
+/// person's own and are signed by them: every attendee's app adds the time to its own record.
+struct TeamSharedWork: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var taskID: UUID
+    var start: Date
+    var end: Date
+    var note = ""
+    var organizer: UUID
+    var attendees: [UUID]
+
+    init(id: UUID = UUID(), taskID: UUID, start: Date, end: Date, note: String, organizer: UUID, attendees: [UUID]) {
+        self.id = id
+        self.taskID = taskID
+        self.start = start
+        self.end = end
+        self.note = note
+        self.organizer = organizer
+        self.attendees = attendees
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        taskID = try c.decode(UUID.self, forKey: .taskID)
+        start = try c.decode(Date.self, forKey: .start)
+        end = try c.decode(Date.self, forKey: .end)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        organizer = try c.decode(UUID.self, forKey: .organizer)
+        attendees = try c.decodeIfPresent([UUID].self, forKey: .attendees) ?? []
+    }
+
+    /// The id of one person's entry for this shared work: the same on all their devices (and on Windows),
+    /// so the time is added once. SHA-256 of "shared:<id>:<member>", first 16 bytes as a version-4 UUID.
+    static func entryID(work: UUID, member: UUID) -> UUID {
+        var b = Array(SHA256.hash(data: Data(("shared:" + work.uuidString.lowercased() + ":" + member.uuidString.lowercased()).utf8)).prefix(16))
+        b[6] = (b[6] & 0x0F) | 0x40
+        b[8] = (b[8] & 0x3F) | 0x80
+        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+    }
+}
+
 /// One person on one team project. Its record id is "<projectID>_<memberID>" (lowercase).
 struct TeamAssign: Codable, Hashable, Identifiable {
     var projectID: UUID
@@ -157,6 +200,8 @@ struct TeamSettings: Codable, Hashable {
     var notesVisible = true
     /// Entries that started more than this many days before a change are locked. 0 = no lock.
     var lockDays = 0
+    /// Contributors may add new tasks to their projects (changing or deleting tasks stays with managers).
+    var contributorsAddTasks = false
 
     init(name: String) { self.name = name }
 
@@ -166,6 +211,7 @@ struct TeamSettings: Codable, Hashable {
         membersSeeAll = try c.decodeIfPresent(Bool.self, forKey: .membersSeeAll) ?? true
         notesVisible = try c.decodeIfPresent(Bool.self, forKey: .notesVisible) ?? true
         lockDays = try c.decodeIfPresent(Int.self, forKey: .lockDays) ?? 0
+        contributorsAddTasks = try c.decodeIfPresent(Bool.self, forKey: .contributorsAddTasks) ?? false
     }
 }
 
@@ -309,6 +355,7 @@ struct TeamState {
     /// Keyed by "<entry id>@<member id>": each person writes only in their own namespace,
     /// so nobody can take over or delete another person's entry, even with a forged clock.
     var entries: [String: TimeEntry] = [:]
+    var sharedWork: [UUID: TeamSharedWork] = [:]
     /// Newest accepted change per "kind:id": (time, device).
     var stamps: [String: (t: Double, d: String)] = [:]
     var rejected: [TeamRejection] = []
@@ -396,8 +443,9 @@ enum TeamFold {
         }
         // Tasks, then entries, each in time order.
         for l in sorted where l.kind == "task" { if let r = applyTask(l, &s) { s.rejected.append(r) } }
+        for l in sorted where l.kind == "shared" { if let r = applySharedWork(l, &s) { s.rejected.append(r) } }
         for l in sorted where l.kind == "entry" { if let r = applyEntry(l, &s) { s.rejected.append(r) } }
-        for l in sorted where !governance.contains(l.kind) && l.kind != "task" && l.kind != "entry" {
+        for l in sorted where !governance.contains(l.kind) && l.kind != "task" && l.kind != "entry" && l.kind != "shared" {
             s.rejected.append(TeamRejection(device: l.device, seq: l.seq, kind: l.kind, reason: "Unknown record kind"))
         }
         return s
@@ -527,11 +575,30 @@ enum TeamFold {
             return nil
         }
         guard let rec = l.rec, let v = try? decoder.decode(TaskItem.self, from: rec), v.id == uuid else { return reject(l, "Unreadable task") }
-        guard s.access(m, project: v.projectID) == .manager else { return reject(l, "Only managers change tasks") }
+        // With the team's setting on, contributors may add tasks; changing them stays with managers.
+        let adding = current == nil && s.settings.contributorsAddTasks && s.access(m, project: v.projectID)?.canLog == true
+        guard s.access(m, project: v.projectID) == .manager || adding else { return reject(l, "Only managers change tasks") }
         if let current, current.projectID != v.projectID, s.access(m, project: current.projectID) != .manager {
             return reject(l, "Only managers of both projects move tasks")
         }
         if newer(l, s) { s.tasks[uuid] = v; s.stamps[l.key2] = (l.t, l.device) }
+        return nil
+    }
+
+    private static func applySharedWork(_ l: TeamLine, _ s: inout TeamState) -> TeamRejection? {
+        guard let m = s.signer(l) else { return reject(l, "Signed by a device that is not approved") }
+        guard let uuid = UUID(uuidString: l.id) else { return reject(l, "Bad id") }
+        let current = s.sharedWork[uuid]
+        if let current, current.organizer != m, !s.isAdmin(m) { return reject(l, "Only the person who logged it changes shared work") }
+        if l.del {
+            if newer(l, s) { s.sharedWork.removeValue(forKey: uuid); s.stamps[l.key2] = (l.t, l.device) }
+            return nil
+        }
+        guard let rec = l.rec, let v = try? decoder.decode(TeamSharedWork.self, from: rec), v.id == uuid else { return reject(l, "Unreadable shared work") }
+        guard v.organizer == (current?.organizer ?? m) else { return reject(l, "Shared work names another organizer") }
+        guard v.end > v.start else { return reject(l, "Shared work has no length") }
+        guard let p = s.project(ofTask: v.taskID), s.access(m, project: p)?.canLog == true else { return reject(l, "Not a contributor on this project") }
+        if newer(l, s) { s.sharedWork[uuid] = v; s.stamps[l.key2] = (l.t, l.device) }
         return nil
     }
 

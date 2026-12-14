@@ -252,6 +252,45 @@ enum TeamRegression {
         precondition(v.visibleEntries(for: ownerID).count == v.entries.count)
         print("PASS team visibility setting")
 
+        // Contributors add tasks only when the team allows it, and never change existing ones.
+        var byNok = TaskItem(projectID: project.id, name: "Site visit")
+        byNok.createdAt = Date(timeIntervalSince1970: 0)
+        var renamed = task
+        renamed.name = "Renamed by Nok"
+        var tasksOff = lines
+        tasksOff.append(line(&nokDev, nokID, "task", lid(byNok.id), 710, byNok))
+        precondition(TeamFold.fold(genesis: g, lines: tasksOff).tasks[byNok.id] == nil)
+        var allow = TeamSettings(name: "Studio")
+        allow.contributorsAddTasks = true
+        var tasksOn = lines
+        tasksOn.append(line(&owner, ownerID, "team", lid(g.teamID), 700, allow))
+        tasksOn.append(line(&nokDev, nokID, "task", lid(byNok.id), 710, byNok))
+        tasksOn.append(line(&nokDev, nokID, "task", lid(task.id), 711, renamed))
+        let viewerTask = TaskItem(projectID: project.id, name: "Viewer's task")
+        tasksOn.append(line(&mintDev, mint.id, "task", lid(viewerTask.id), 712, viewerTask))
+        let ta = TeamFold.fold(genesis: g, lines: tasksOn)
+        precondition(ta.tasks[byNok.id]?.name == "Site visit" && ta.tasks[task.id]?.name == "Wireframes" && ta.tasks[viewerTask.id] == nil)
+        print("PASS team contributors add tasks only when allowed")
+
+        // Shared work: a contributor logs it; viewers cannot; only the organizer (or an admin) changes it.
+        let work = TeamSharedWork(taskID: task.id, start: Date(timeIntervalSince1970: 9000), end: Date(timeIntervalSince1970: 12600),
+                                  note: "Event setup", organizer: nokID, attendees: [nokID, ownerID])
+        var sw = lines
+        sw.append(line(&nokDev, nokID, "shared", lid(work.id), 720, work))
+        var hijack = work
+        hijack.organizer = artID
+        hijack.note = "changed by Art's device as organizer"
+        sw.append(line(&artDev, artID, "shared", lid(work.id), 721, hijack))
+        let byViewer = TeamSharedWork(taskID: task.id, start: Date(timeIntervalSince1970: 9000), end: Date(timeIntervalSince1970: 9600),
+                                      note: "", organizer: mint.id, attendees: [mint.id])
+        sw.append(line(&mintDev, mint.id, "shared", lid(byViewer.id), 722, byViewer))
+        let swState = TeamFold.fold(genesis: g, lines: sw)
+        precondition(swState.sharedWork[work.id]?.note == "Event setup" && swState.sharedWork[byViewer.id] == nil)
+        precondition(TeamSharedWork.entryID(work: UUID(uuidString: "11111111-2222-4333-8444-555555555555")!,
+                                            member: UUID(uuidString: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")!)
+                     == UUID(uuidString: "dbcda4db-6281-4550-a731-b2d6df13dbc9")!, "the same id as Windows")
+        print("PASS team shared work rules and entry id")
+
         // Team records stay out of data.json and the personal sync.
         var d = AppData()
         var tp = Project(name: "Team project")

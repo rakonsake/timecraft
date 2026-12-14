@@ -164,7 +164,7 @@ struct ProjectsView: View {
                         onEdit: { editing = .task(t) },
                         onAddEntry: { editing = .entry(TimeEntry.manual(taskID: t.id)) })
             }
-            if TeamManager.canChangeTasks(project: p) {
+            if TeamManager.canAddTasks(project: p) {
                 Button {
                     editing = .task(TaskItem(projectID: p.id, name: ""))
                 } label: {
@@ -179,7 +179,7 @@ struct ProjectsView: View {
                     // Team projects: the team's permissions decide; changes made anyway would be undone at the next sync.
                     let canChange = TeamManager.canChange(project: p)
                     Button("Add Task…") { editing = .task(TaskItem(projectID: p.id, name: "")) }
-                        .disabled(!TeamManager.canChangeTasks(project: p))
+                        .disabled(!TeamManager.canAddTasks(project: p))
                     Button("Edit Project…") { editing = .project(p) }
                         .disabled(!canChange)
                     Divider()
