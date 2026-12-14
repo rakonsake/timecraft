@@ -133,7 +133,6 @@ public class TrackerTests : IDisposable
     [Theory]
     [InlineData("1:30", 5400.0)]
     [InlineData("1.5", 5400.0)]
-    [InlineData("1.5", 5400.0)]
     [InlineData("90m", 5400.0)]
     [InlineData("2h", 7200.0)]
     [InlineData("abc", null)]
