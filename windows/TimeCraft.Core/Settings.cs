@@ -154,14 +154,25 @@ public sealed class FocusSettings(JsonObject o)
         }
         set
         {
+            // Start from each preset's stored object (matched by id) so keys this app doesn't know,
+            // written by a newer Mac, survive an edit here.
+            var stored = new Dictionary<Guid, JsonObject>();
+            if (o["presets"] is JsonArray old)
+                foreach (var n in old)
+                    if (n is JsonObject po && Guid.TryParse(Str(po["id"]), out var oid))
+                        stored.TryAdd(oid, (JsonObject)po.DeepClone());
             var arr = new JsonArray();
             foreach (var p in value)
-                arr.Add(new JsonObject
-                {
-                    ["id"] = GuidText.Upper(p.Id), ["name"] = p.Name, ["workMinutes"] = p.WorkMinutes,
-                    ["shortBreakMinutes"] = p.ShortBreakMinutes, ["longBreakMinutes"] = p.LongBreakMinutes,
-                    ["intervalsBeforeLongBreak"] = p.IntervalsBeforeLongBreak,
-                });
+            {
+                var obj = stored.TryGetValue(p.Id, out var kept) ? kept : new JsonObject();
+                obj["id"] = GuidText.Upper(p.Id);
+                obj["name"] = p.Name;
+                obj["workMinutes"] = p.WorkMinutes;
+                obj["shortBreakMinutes"] = p.ShortBreakMinutes;
+                obj["longBreakMinutes"] = p.LongBreakMinutes;
+                obj["intervalsBeforeLongBreak"] = p.IntervalsBeforeLongBreak;
+                arr.Add(obj);
+            }
             o["presets"] = arr;
         }
     }

@@ -157,3 +157,26 @@ public class SwiftParityTests
         if (setting.Contains("Future")) Assert.Contains("Future", DataStore.Encode(data).Length > 0 ? System.Text.Encoding.UTF8.GetString(DataStore.Encode(data)) : "");
     }
 }
+
+public class PresetPreservationTests
+{
+    [Fact]
+    public void Editing_a_preset_keeps_keys_from_a_newer_Mac()
+    {
+        const string id = "C1A1E000-0000-4000-8000-000000000007";
+        var settings = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(
+            "{\"focus\":{\"presets\":[{\"id\":\"" + id + "\",\"name\":\"A\",\"workMinutes\":25,\"shortBreakMinutes\":5," +
+            "\"longBreakMinutes\":15,\"intervalsBeforeLongBreak\":4,\"alarmSoundFromFutureMac\":\"Hero\"}]}}")!;
+        var focus = new AppSettings(settings).Focus;
+        var presets = focus.Presets;
+        presets[0].Name = "B";
+        presets.Add(new FocusPreset { Name = "New" });
+        focus.Presets = presets;
+
+        var stored = settings["focus"]!["presets"]!.AsArray();
+        Assert.Equal("B", (string?)stored[0]!["name"]);
+        Assert.Equal("Hero", (string?)stored[0]!["alarmSoundFromFutureMac"]);
+        Assert.Equal("New", (string?)stored[1]!["name"]);
+        Assert.Null(stored[1]!["alarmSoundFromFutureMac"]);
+    }
+}
