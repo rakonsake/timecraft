@@ -1,0 +1,5 @@
+PASS JSONL and omitted diary/rating
+PASS verifier and wrong password
+PASS revision 1 deleted False edges [['r75d7c0fb5ba70e125a427560f7b5018', 'none']]
+PASS revision 2 deleted False edges [['r5ecdb5b9aa500367e58ce67243a5c61', 'r75d7c0fb5ba70e125a427560f7b5018']]
+PASS revision 3 deleted True edges [['x7be2cd56caf137028d1d25327b029ab', 'r5ecdb5b9aa500367e58ce67243a5c61'], ['r5ecdb5b9aa500367e58ce67243a5c61', 'r75d7c0fb5ba70e125a427560f7b5018']]

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="TimeCraft.Core.Tests/TimeCraft.Core.Tests.csproj" />
+  <Project Path="TimeCraft.Core/TimeCraft.Core.csproj" />
+</Solution>
