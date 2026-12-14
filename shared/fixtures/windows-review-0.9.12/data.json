@@ -1,0 +1,106 @@
+{
+  "clients" : [
+
+  ],
+  "entries" : [
+    {
+      "billed" : false,
+      "diary" : "PRIVATE_FIXTURE",
+      "end" : "2026-12-14T17:30:00Z",
+      "id" : "2E69C0F0-2C51-4DD1-87C3-D0DED3454AD7",
+      "note" : "งาน \/ sample",
+      "paid" : false,
+      "rating" : 4,
+      "start" : "2026-12-14T16:30:00Z",
+      "tags" : [
+        "ไทย",
+        "ux"
+      ],
+      "taskID" : "8FDA3154-058A-4491-9183-BDAB5A2F0C8E"
+    }
+  ],
+  "focusIntervals" : [
+
+  ],
+  "projects" : [
+    {
+      "archived" : false,
+      "colorHex" : "#3B82F6",
+      "createdAt" : "2026-12-14T00:52:52Z",
+      "defaultHourlyRate" : 0,
+      "defaultRoundingMethod" : "none",
+      "defaultRoundingMinutes" : 0,
+      "id" : "239E4CB0-9C5B-480E-89A9-82B1C15A719E",
+      "name" : "Example Project",
+      "notes" : ""
+    }
+  ],
+  "settings" : {
+    "allowSimultaneousTimers" : false,
+    "currencyCode" : "THB",
+    "diaryPrompt" : "always",
+    "focus" : {
+      "alarmSound" : "Glass",
+      "alarmVolume" : 0.8,
+      "autoStartBreaks" : true,
+      "autoStartWork" : false,
+      "dailyTarget" : 8,
+      "distractingApps" : [
+
+      ],
+      "distractionAction" : "warn",
+      "enabled" : true,
+      "focusOnStart" : false,
+      "intervalsBeforeLongBreak" : 4,
+      "longBreakMinutes" : 15,
+      "presets" : [
+        {
+          "id" : "CE12594D-6DF4-4086-B92E-69EDD263470F",
+          "intervalsBeforeLongBreak" : 4,
+          "longBreakMinutes" : 15,
+          "name" : "Pomodoro",
+          "shortBreakMinutes" : 5,
+          "workMinutes" : 25
+        },
+        {
+          "id" : "52A57820-DE8E-4B54-BC0B-26304D9D1C95",
+          "intervalsBeforeLongBreak" : 3,
+          "longBreakMinutes" : 20,
+          "name" : "Deep work",
+          "shortBreakMinutes" : 10,
+          "workMinutes" : 50
+        }
+      ],
+      "shortBreakMinutes" : 5,
+      "showNotifications" : true,
+      "tickDuringBreaks" : false,
+      "tickingEnabled" : false,
+      "tickingVolume" : 0.15,
+      "workMinutes" : 25
+    },
+    "hotkeyEnabled" : true,
+    "idleTimeoutMinutes" : 0,
+    "ignoreShorterThanSeconds" : 0,
+    "menuShowDailyTotal" : false,
+    "menuShowRunningTime" : true,
+    "menuShowTaskName" : false,
+    "showRevenue" : true,
+    "timeFormat" : "hoursMinutes",
+    "workingDayHours" : 8
+  },
+  "tasks" : [
+    {
+      "billable" : true,
+      "completed" : false,
+      "createdAt" : "2026-12-14T00:52:52Z",
+      "id" : "8FDA3154-058A-4491-9183-BDAB5A2F0C8E",
+      "name" : "Design",
+      "notes" : "",
+      "projectID" : "239E4CB0-9C5B-480E-89A9-82B1C15A719E",
+      "tags" : [
+
+      ]
+    }
+  ],
+  "version" : 1
+}

@@ -3,3 +3,9 @@ build/
 .DS_Store
 
 old-app-backup-*/
+
+# .NET (windows/)
+windows/**/bin/
+windows/**/obj/
+windows/**/TestResults/
+*.user
