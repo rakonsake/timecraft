@@ -139,8 +139,11 @@ public class TeamSpaceTests : IDisposable
         Assert.Equal(["Personal", "Studio"], bySource.Select(r => r.Name));
         var byRole = tr.BuildRows(parts, ReportGrouping.Role);
         Assert.Contains(byRole, r => r.Name == "Designer" && r.Seconds == 600);
-        Assert.Single(tr.Filtered(new EntryFilter { Source = "personal" }));
-        Assert.Single(tr.Filtered(new EntryFilter { Source = GuidText.Lower(p.Owner.Id) }));
+        Assert.Single(tr.Filtered(new EntryFilter { Source = "personal", Range = new RangeSelection { Preset = RangePreset.All } }));
+        Assert.Single(tr.Filtered(new EntryFilter { Source = GuidText.Lower(p.Owner.Id), Range = new RangeSelection { Preset = RangePreset.All } }));
+        // After leaving that team, a filter still set to it shows everything instead of nothing.
+        tr.Teams = null;
+        Assert.Equal(2, tr.Filtered(new EntryFilter { Source = GuidText.Lower(p.Owner.Id), Range = new RangeSelection { Preset = RangePreset.All } }).Count);
     }
 
     [Fact]
@@ -174,6 +177,23 @@ public class TeamSpaceTests : IDisposable
         Assert.All(p.NokStore.Data.Projects, x => Assert.Null(x.TeamId));
         Assert.Contains("Website (Studio)", File.ReadAllText(p.NokStore.FilePath));
         Assert.Empty(new TeamManager(p.NokStore, new NoKeyProtection(), "m2").Spaces);
+    }
+
+    [Fact]
+    public void An_owner_leaving_does_not_delete_the_team_records()
+    {
+        var p = Setup();
+        p.NokStore.Data.Entries.Add(new TimeEntry { TaskId = p.Task.Id, Start = At(3000), End = At(3600) });
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        var mgr = new TeamManager(p.OwnerStore, new NoKeyProtection(), "m1");
+        mgr.Leave(Assert.Single(mgr.Spaces), keepMine: false);
+        p.OwnerStore.Save();
+        mgr.SyncAll();
+        p.Nok.SyncNow();
+        Assert.Equal("Website", p.Nok.Team!.Projects[p.Project.Id].Name);
+        Assert.Contains(p.NokStore.Data.Projects, x => x.Id == p.Project.Id);
+        Assert.Single(p.NokStore.Data.Entries);
     }
 
     [Fact]

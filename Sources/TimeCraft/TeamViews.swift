@@ -15,7 +15,8 @@ extension Store {
         switch source {
         case .all: return true
         case .personal: return teamID(forTask: e.taskID) == nil
-        case .team(let id): return teamID(forTask: e.taskID) == id
+        // A team this Mac has left no longer narrows the list (its picker entry is gone too).
+        case .team(let id): return TeamManager.shared.space(id) == nil || teamID(forTask: e.taskID) == id
         }
     }
 

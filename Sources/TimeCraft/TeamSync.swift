@@ -65,6 +65,8 @@ final class TeamSpace: ObservableObject, Identifiable {
     private var lines: [TeamLine] = []
     private var genesis: TeamGenesis?
     private var syncing = false
+    /// Set while leaving: this space must never sync again.
+    var detached = false
 
     var name: String { state?.settings.name ?? genesis?.name ?? "Team" }
     var folderURL: URL { URL(fileURLWithPath: local.folderPath, isDirectory: true) }
@@ -471,7 +473,7 @@ final class TeamSpace: ObservableObject, Identifiable {
 
     /// Writes this Mac's changes to team records, reads everyone's logs, and brings this Mac's copy in line.
     func syncNow() {
-        guard !syncing, genesis != nil else { return }
+        guard !syncing, !detached, genesis != nil else { return }
         syncing = true
         defer { syncing = false }
         lastError = nil
@@ -770,10 +772,14 @@ final class TeamManager: ObservableObject {
     }
 
     func leave(_ s: TeamSpace, keepMine: Bool) {
+        // Stop this team's sync before its records leave the app's data. Otherwise the save below
+        // starts a team sync that reads the missing records as deletions: an admin's would be sent
+        // to the team folder, and a member's would be "undone" by putting the projects back.
+        spaces.removeAll { $0.id == s.id }
+        s.detached = true
         Store.shared.backupNow()
         s.removeFromStore(keepMine: keepMine)
         Store.shared.saveNow()
-        spaces.removeAll { $0.id == s.id }
         s.deleteLocalFiles()
     }
 

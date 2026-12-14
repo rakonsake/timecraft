@@ -221,6 +221,10 @@ public static class EntrySearch
     }
 
     /// <summary>Entries matching the filter, newest first. With <paramref name="includeOverlaps"/>, sessions that started before the range but run into it count too.</summary>
+    /// <summary>A team this computer has left no longer narrows the list (its choice is gone from the filter bar too).</summary>
+    static bool SourceStillExists(Tracker tr, string src) =>
+        src == "personal" || !Guid.TryParse(src, out var team) || tr.Teams?.TeamName(team) is not null;
+
     public static List<TimeEntry> Filtered(this Tracker tr, EntryFilter f, bool includeOverlaps = false)
     {
         var range = f.Range.Interval();
@@ -238,7 +242,7 @@ public static class EntrySearch
             if (f.ClientId is { } cid && tr.Project(t.ProjectId)?.ClientId != cid) return false;
             if (!f.IncludeNonBillable && !t.Billable) return false;
             if (f.TaskId is { } tid && e.TaskId != tid) return false;
-            if (f.Source is { } src && tr.SourceSlice(e).Key != src) return false;
+            if (f.Source is { } src && SourceStillExists(tr, src) && tr.SourceSlice(e).Key != src) return false;
             if (f.Tag is { } tag && !tr.TagsFor(e).Any(x => string.Equals(x, tag, StringComparison.OrdinalIgnoreCase))) return false;
             if (!EntryFilter.Matches(f.Billing, e)) return false;
             return q.IsEmpty || tr.Matches(e, q, f.SearchDiary);
