@@ -217,30 +217,9 @@ final class TeamSpace: ObservableObject, Identifiable {
 
     /// People in the folder before joining, for "I'm already a member".
     static func previewMembers(picked: URL) -> (TeamGenesis, [TeamMember])? {
-        let folder = teamFolder(for: picked)
-        guard let g = readGenesis(at: folder) else { return nil }
-        var all: [TeamLine] = []
-        let logDir = folder.appendingPathComponent("log", isDirectory: true)
-        for name in ((try? FileManager.default.contentsOfDirectory(atPath: logDir.path)) ?? []) where name.hasSuffix(".jsonl") {
-            guard let data = try? Data(contentsOf: logDir.appendingPathComponent(name)) else { continue }
-            let device = String(name.dropLast(6)).lowercased()
-            var headerKey: String?
-            var seq = 0
-            for raw in data.split(separator: UInt8(ascii: "\n")) {
-                seq += 1
-                guard let env = TeamCrypto.open(Data(raw)) else { continue }
-                if headerKey == nil {
-                    guard env.fields["hdr"] as? String == "team1", let k = env.fields["key"] as? String,
-                          TeamCrypto.verify(env.payload, signature: env.sig, key: k) else { break }
-                    headerKey = k
-                    continue
-                }
-                if let k = headerKey, TeamCrypto.verify(env.payload, signature: env.sig, key: k),
-                   let l = TeamLine(fields: env.fields, device: device, key: k, seq: seq) { all.append(l) }
-            }
-        }
-        let s = TeamFold.fold(genesis: g, lines: all)
-        return (g, s.members.values.filter { $0.removedAt == nil }.sorted { $0.name < $1.name })
+        guard let r = TeamFolderReader.read(teamFolder(for: picked)) else { return nil }
+        let s = TeamFold.fold(genesis: r.genesis, lines: r.lines)
+        return (r.genesis, s.members.values.filter { $0.removedAt == nil }.sorted { $0.name < $1.name })
     }
 
     // MARK: Writing
@@ -796,5 +775,62 @@ final class TeamManager: ObservableObject {
             if !teams.contains(team) && !FileManager.default.fileExists(atPath: dir.appendingPathComponent("mine.json").path) { continue }
             try Store.encoder.encode(slice).write(to: dir.appendingPathComponent("mine.json"), options: .atomic)
         }
+    }
+}
+
+/// Reads a whole team folder in one go (joining, tests, and other apps' fixtures).
+enum TeamFolderReader {
+    struct Result {
+        var genesis: TeamGenesis
+        var lines: [TeamLine]
+        /// Lines whose signature did not match their file's header, and files with no valid header.
+        var bad: Int
+    }
+
+    static func read(_ folder: URL) -> Result? {
+        guard let g = TeamSpace.readGenesis(at: folder) else { return nil }
+        var all: [TeamLine] = []
+        var bad = 0
+        let logDir = folder.appendingPathComponent("log", isDirectory: true)
+        for name in ((try? FileManager.default.contentsOfDirectory(atPath: logDir.path)) ?? []).sorted() where name.hasSuffix(".jsonl") {
+            guard let data = try? Data(contentsOf: logDir.appendingPathComponent(name)) else { continue }
+            let device = String(name.dropLast(6)).lowercased()
+            var headerKey: String?
+            var seq = 0
+            for raw in data.split(separator: UInt8(ascii: "\n")) where !raw.isEmpty {
+                guard let env = TeamCrypto.open(Data(raw)) else { bad += 1; continue }
+                guard let k = headerKey else {
+                    guard env.fields["hdr"] as? String == "team1", (env.fields["d"] as? String)?.lowercased() == device,
+                          let k = env.fields["key"] as? String, TeamCrypto.verify(env.payload, signature: env.sig, key: k) else { bad += 1; break }
+                    headerKey = k
+                    continue
+                }
+                guard TeamCrypto.verify(env.payload, signature: env.sig, key: k) else { bad += 1; continue }
+                seq += 1
+                guard let l = TeamLine(fields: env.fields, device: device, key: k, seq: seq) else { bad += 1; seq -= 1; continue }
+                all.append(l)
+            }
+        }
+        return Result(genesis: g, lines: all, bad: bad)
+    }
+
+    /// A summary both apps compute the same way; shared fixtures compare it.
+    static func summary(_ s: TeamState, bad: Int) -> [String: Any] {
+        func iso(_ d: Date?) -> Any { d.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull() }
+        var members: [String: Any] = [:]
+        for m in s.members.values { members[m.id.uuidString.lowercased()] = ["level": m.level.rawValue, "removed": m.removedAt != nil, "name": m.name] }
+        var devices: [String: Any] = [:]
+        for d in s.devices.values { devices[d.id] = ["member": d.memberID?.uuidString.lowercased() ?? NSNull(), "revoked": d.revokedAt != nil] }
+        var projects: [String: Any] = [:]
+        for p in s.projects.values { projects[p.id.uuidString.lowercased()] = p.name }
+        var tasks: [String: Any] = [:]
+        for t in s.tasks.values { tasks[t.id.uuidString.lowercased()] = t.name }
+        var assigns: [String: Any] = [:]
+        for (k, a) in s.assigns { assigns[k] = ["access": a.access.rawValue, "role": a.roleID?.uuidString.lowercased() ?? NSNull()] }
+        var entries: [String: Any] = [:]
+        for (k, e) in s.entries { entries[k] = ["note": e.note, "start": iso(e.start), "end": iso(e.end), "role": e.roleID?.uuidString.lowercased() ?? NSNull()] }
+        let settings: [String: Any] = ["name": s.settings.name, "membersSeeAll": s.settings.membersSeeAll, "notesVisible": s.settings.notesVisible, "lockDays": s.settings.lockDays]
+        return ["team": s.genesis.teamID.uuidString.lowercased(), "members": members, "devices": devices, "projects": projects,
+                "tasks": tasks, "assigns": assigns, "entries": entries, "settings": settings, "rejected": s.rejected.count, "bad": bad]
     }
 }

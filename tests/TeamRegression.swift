@@ -9,6 +9,7 @@ enum TeamRegression {
         let key = TeamCrypto.newKey()
         var pub: String { TeamCrypto.publicKeyString(key) }
         var seq = 0
+        var out: [String] = []
     }
 
     static let enc: JSONEncoder = {
@@ -24,6 +25,7 @@ enum TeamRegression {
         if let rec { f["rec"] = try! JSONSerialization.jsonObject(with: enc.encode(rec)) } else { f["del"] = true }
         let payload = TeamCrypto.payload(f)!
         let env = TeamCrypto.envelope(payload, key: dev.key)!
+        dev.out.append(env)
         let opened = TeamCrypto.open(Data(env.utf8))!
         precondition(TeamCrypto.verify(opened.payload, signature: opened.sig, key: dev.pub))
         dev.seq += 1
@@ -35,6 +37,52 @@ enum TeamRegression {
     }
 
     static func lid(_ u: UUID) -> String { u.uuidString.lowercased() }
+
+    /// Writes the scenario as a real team folder, reads it back like the app does, and checks the other
+    /// app's fixture (Windows writes shared/fixtures/team-windows) gives the summary it recorded.
+    static func fixture(g: String, teamID: UUID, devices: [Dev], folded: TeamState) throws {
+        let fm = FileManager.default
+        let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TEAM_FIXTURE_OUT"] ?? NSTemporaryDirectory() + "tc-team-" + UUID().uuidString)
+        try? fm.removeItem(at: dir)
+        try fm.createDirectory(at: dir.appendingPathComponent("log"), withIntermediateDirectories: true)
+        try Data((g + "\n").utf8).write(to: dir.appendingPathComponent("team.json"))
+        for d in devices where !d.out.isEmpty {
+            let h = TeamCrypto.payload(["app": "TimeCraft", "hdr": "team1", "d": d.id, "key": d.pub, "n": "Device", "team": teamID.uuidString.lowercased()])!
+            var text = TeamCrypto.envelope(h, key: d.key)! + "\n" + d.out.joined(separator: "\n") + "\n"
+            if d.id == devices[1].id {
+                // One line whose payload was changed after signing.
+                let forged = d.out[0].replacingOccurrences(of: "draft", with: "DRAFT")
+                precondition(forged != d.out[0])
+                text += forged + "\n"
+            }
+            try Data(text.utf8).write(to: dir.appendingPathComponent("log/\(d.id).jsonl"))
+        }
+        // A file whose header names another device: ignored as a whole.
+        let thief = devices[1]
+        let h = TeamCrypto.payload(["app": "TimeCraft", "hdr": "team1", "d": thief.id, "key": thief.pub, "n": "x", "team": teamID.uuidString.lowercased()])!
+        try Data((TeamCrypto.envelope(h, key: thief.key)! + "\n" + thief.out[0] + "\n").utf8)
+            .write(to: dir.appendingPathComponent("log/\(UUID().uuidString.lowercased()).jsonl"))
+        guard let r = TeamFolderReader.read(dir) else { fatalError("fixture unreadable") }
+        precondition(r.bad == 2, "bad lines \(r.bad)")
+        let s = TeamFold.fold(genesis: r.genesis, lines: r.lines)
+        let summary = TeamFolderReader.summary(s, bad: r.bad)
+        precondition(NSDictionary(dictionary: summary).isEqual(to: TeamFolderReader.summary(folded, bad: 2)))
+        let json = try JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
+        try json.write(to: dir.appendingPathComponent("expected.json"))
+        print("PASS team folder written and read back (\(r.lines.count) lines, 2 bad)")
+
+        let windows = URL(fileURLWithPath: "shared/fixtures/team-windows")
+        if fm.fileExists(atPath: windows.appendingPathComponent("team.json").path) {
+            guard let w = TeamFolderReader.read(windows) else { fatalError("Windows team fixture unreadable") }
+            let mine = TeamFolderReader.summary(TeamFold.fold(genesis: w.genesis, lines: w.lines), bad: w.bad)
+            let theirs = try JSONSerialization.jsonObject(with: Data(contentsOf: windows.appendingPathComponent("expected.json"))) as! [String: Any]
+            if !NSDictionary(dictionary: mine).isEqual(to: theirs) {
+                let a = String(decoding: try JSONSerialization.data(withJSONObject: mine, options: [.sortedKeys, .prettyPrinted]), as: UTF8.self)
+                fatalError("Windows team fixture gives a different state on the Mac:\n" + a)
+            }
+            print("PASS Windows team fixture gives the same state on the Mac")
+        }
+    }
 
     static func run() throws {
         // Signatures
@@ -121,6 +169,7 @@ enum TeamRegression {
         lines.append(line(&nokDev, nokID, "device", victim.id, 221, TeamDevice(id: victim.id, memberID: nokID, key: victim.pub, name: "Not mine")))
 
         let s = TeamFold.fold(genesis: g, lines: lines)
+        try fixture(g: gText, teamID: g.teamID, devices: [owner, nokDev, artDev, stranger, mintDev], folded: s)
         precondition(s.projects[project.id]?.name == "Website" && s.projects[project.id]?.teamID == g.teamID)
         precondition(s.entries[TeamState.entryKey(entry.id, nokID)]?.diary == "")
         precondition(s.entries[TeamState.entryKey(entry.id, nokID)]?.roleID == designer.id)

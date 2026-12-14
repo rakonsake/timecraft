@@ -37,6 +37,7 @@ public sealed class DataStore
         try
         {
             Data = Decode(File.ReadAllBytes(FilePath));
+            TeamSlices.LoadLocal(Folder, Data);
         }
         catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException or ArgumentException or InvalidOperationException)
         {
@@ -80,9 +81,10 @@ public sealed class DataStore
     public void Save()
     {
         if (LoadFailed) throw new InvalidOperationException("Not saving over an unreadable data file. Restore a backup first.");
-        var bytes = Encode(Data);
+        var bytes = Encode(TeamSlices.Personal(Data)); // team records live in teams/<id>/mine.json, never in data.json
         Decode(bytes); // never write something we cannot read back
         AtomicFile.Write(FilePath, bytes);
+        TeamSlices.SaveLocal(Folder, Data);
     }
 
     public string BackupNow()
@@ -131,6 +133,9 @@ public sealed class DataStore
         if (!LoadFailed) BackupNow();
         LoadFailed = false;
         LoadError = null;
+        var teams = TeamSlices.AllTeams(Data); // a backup holds personal records only; keep the current team records
+        restored = TeamSlices.Personal(restored);
+        TeamSlices.Merge(teams, restored);
         Data = restored;
         Save();
     }

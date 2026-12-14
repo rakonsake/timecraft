@@ -1,0 +1,205 @@
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace TimeCraft.Core.Tests;
+
+/// <summary>Two computers working through one shared team folder, with the same rules as the Mac's TeamSpace.</summary>
+public class TeamSpaceTests : IDisposable
+{
+    readonly string root = Path.Combine(Path.GetTempPath(), "tc-teamspace-" + Guid.NewGuid().ToString("N"));
+    string Shared => Path.Combine(root, "cloud");
+
+    public TeamSpaceTests() => Directory.CreateDirectory(Shared);
+    public void Dispose() { try { Directory.Delete(root, true); } catch (IOException) { } }
+
+    DataStore NewStore(string name)
+    {
+        var s = new DataStore(Path.Combine(root, name));
+        s.Load();
+        return s;
+    }
+
+    sealed record Pair(DataStore OwnerStore, TeamSpace Owner, DataStore NokStore, TeamSpace Nok, Project Project, TaskItem Task);
+
+    Pair Setup()
+    {
+        var a = NewStore("owner");
+        var project = new Project { Name = "Website" };
+        var task = new TaskItem { Name = "Design", ProjectId = project.Id };
+        var personal = new Project { Name = "Private" };
+        var personalTask = new TaskItem { Name = "Mine", ProjectId = personal.Id };
+        a.Data.Projects.AddRange([project, personal]);
+        a.Data.Tasks.AddRange([task, personalTask]);
+        a.Data.Entries.Add(new TimeEntry { TaskId = task.Id, Start = At(100), End = At(200), Note = "draft", Diary = "private words" });
+        a.Data.Entries.Add(new TimeEntry { TaskId = personalTask.Id, Start = At(300), End = At(400) });
+        a.Save();
+
+        var owner = TeamSpace.Create(a, new NoKeyProtection(), "Studio", "Owner", Shared, "Owner PC", "m1");
+        owner.SyncNow();
+        Assert.True(owner.IsAdmin);
+        owner.Share(project.Id);
+
+        var b = NewStore("nok");
+        var nok = TeamSpace.Join(b, new NoKeyProtection(), Shared, "Nok", null, "Nok PC", "m2");
+        nok.SyncNow();
+        Assert.Null(nok.Me);
+        owner.SyncNow();
+        var req = Assert.Single(owner.OpenRequests);
+        Assert.Equal(nok.MyCode, req.Code);
+        var member = new TeamMember { Id = Guid.NewGuid(), Name = "Nok", Level = TeamLevel.Member };
+        owner.Approve(req, member, [new TeamAssign { ProjectId = project.Id, MemberId = member.Id, Access = ProjectAccess.Contributor }]);
+        nok.SyncNow();
+        Assert.Equal(member.Id, nok.Me);
+        return new Pair(a, owner, b, nok, project, task);
+    }
+
+    static DateTimeOffset At(double s) => DateTimeOffset.UnixEpoch.AddSeconds(1_800_000_000 + s);
+
+    [Fact]
+    public void Team_records_stay_out_of_data_json_and_personal_sync()
+    {
+        var p = Setup();
+        var dataJson = File.ReadAllText(p.OwnerStore.FilePath);
+        Assert.DoesNotContain(GuidText.Upper(p.Project.Id), dataJson, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Private", dataJson);
+        var mine = Path.Combine(p.OwnerStore.Folder, "teams", GuidText.Lower(p.Owner.Id), "mine.json");
+        Assert.Contains("private words", File.ReadAllText(mine)); // the diary stays on this computer
+        Assert.DoesNotContain(RecordSync.Records(p.OwnerStore.Data, shareDiary: true), r => r.Id == GuidText.Lower(p.Project.Id));
+        foreach (var f in Directory.GetFiles(Path.Combine(Shared, TeamFolder.Name, "log")))
+            Assert.DoesNotContain("private words", File.ReadAllText(f));
+
+        // A fresh launch merges the team slice back in.
+        var again = NewStore("owner");
+        Assert.Contains(again.Data.Projects, x => x.Id == p.Project.Id && x.TeamId == p.Owner.Id);
+        Assert.Contains(again.Data.Entries, e => e.Diary == "private words");
+    }
+
+    [Fact]
+    public void Members_log_time_and_see_only_their_own_entries_locally()
+    {
+        var p = Setup();
+        Assert.Contains(p.NokStore.Data.Projects, x => x.Id == p.Project.Id);
+        Assert.DoesNotContain(p.NokStore.Data.Projects, x => x.Name == "Private");
+        Assert.Empty(p.NokStore.Data.Entries); // the owner's hours are in the team, not in Nok's own data
+
+        var e = new TimeEntry { TaskId = p.Task.Id, Start = At(1000), End = At(1600), Note = "header" };
+        p.NokStore.Data.Entries.Add(e);
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        Assert.Null(p.Nok.LastError);
+        Assert.Equal(p.Nok.Me, p.NokStore.Data.Entries.Single().MemberId);
+
+        p.Owner.SyncNow();
+        var team = p.Owner.Team!;
+        Assert.True(team.Entries.ContainsKey(TeamState.EntryKey(e.Id, p.Nok.Me!.Value)));
+        Assert.DoesNotContain(p.OwnerStore.Data.Entries, x => x.Id == e.Id);
+
+        // A contributor cannot rename the project: the change is undone on the next sync.
+        p.NokStore.Data.Projects.Single(x => x.Id == p.Project.Id).Name = "Hijacked";
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        Assert.NotNull(p.Nok.LastError);
+        Assert.Equal("Website", p.NokStore.Data.Projects.Single(x => x.Id == p.Project.Id).Name);
+        p.Owner.SyncNow();
+        Assert.Equal("Website", p.Owner.Team!.Projects[p.Project.Id].Name);
+    }
+
+    [Fact]
+    public void A_rewritten_log_is_ignored_and_reported()
+    {
+        var p = Setup();
+        var file = Path.Combine(Shared, TeamFolder.Name, "log", p.Nok.State.DeviceId + ".jsonl");
+        p.NokStore.Data.Entries.Add(new TimeEntry { TaskId = p.Task.Id, Start = At(2000), End = At(2100) });
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        p.Owner.SyncNow();
+        var before = p.Owner.Team!.Entries.Count;
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\n", "\n\n").Replace("a", "b")); // rewritten in place
+        p.Owner.SyncNow();
+        Assert.Contains(p.Owner.Problems(), x => x.Contains("rewritten") || x.Contains("shorter"));
+        Assert.Equal(before, p.Owner.Team!.Entries.Count);
+    }
+
+    [Fact]
+    public void Leaving_can_keep_my_hours_as_personal_records()
+    {
+        var p = Setup();
+        p.NokStore.Data.Entries.Add(new TimeEntry { TaskId = p.Task.Id, Start = At(3000), End = At(3600) });
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        var mgr = new TeamManager(p.NokStore, new NoKeyProtection(), "m2");
+        var s = Assert.Single(mgr.Spaces);
+        mgr.Leave(s, keepMine: true);
+        var kept = Assert.Single(p.NokStore.Data.Entries);
+        Assert.Null(kept.MemberId);
+        Assert.All(p.NokStore.Data.Projects, x => Assert.Null(x.TeamId));
+        Assert.Contains("Website (Studio)", File.ReadAllText(p.NokStore.FilePath));
+        Assert.Empty(new TeamManager(p.NokStore, new NoKeyProtection(), "m2").Spaces);
+    }
+
+    [Fact]
+    public void A_copied_team_folder_from_another_machine_is_not_opened()
+    {
+        var p = Setup();
+        Assert.Single(new TeamManager(p.OwnerStore, new NoKeyProtection(), "m1").Spaces);
+        Assert.Empty(new TeamManager(p.OwnerStore, new NoKeyProtection(), "other-machine").Spaces);
+    }
+
+    static string RepoRoot()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d is not null && !Directory.Exists(Path.Combine(d.FullName, "shared", "fixtures"))) d = d.Parent;
+        return d?.FullName ?? throw new DirectoryNotFoundException("repository root");
+    }
+
+    static string Canon(JsonNode n) => TcJson.Canonical(n);
+
+    /// <summary>
+    /// Writes shared/fixtures/team-windows (when TEAM_FIXTURE_WRITE=1) from a real two-computer session plus one
+    /// forged line and one stolen-header file, and checks the folder reads back to the recorded summary.
+    /// </summary>
+    [Fact]
+    public void Windows_team_fixture_reads_back_to_its_summary()
+    {
+        var target = Path.Combine(RepoRoot(), "shared", "fixtures", "team-windows");
+        if (Environment.GetEnvironmentVariable("TEAM_FIXTURE_WRITE") == "1")
+        {
+            var p = Setup();
+            p.NokStore.Data.Entries.Add(new TimeEntry { TaskId = p.Task.Id, Start = At(5000), End = At(5900), Note = "draft layout" });
+            p.NokStore.Save();
+            p.Nok.SyncNow();
+            p.Owner.SyncNow();
+            var src = Path.Combine(Shared, TeamFolder.Name);
+            if (Directory.Exists(target)) Directory.Delete(target, true);
+            Directory.CreateDirectory(Path.Combine(target, "log"));
+            File.Copy(Path.Combine(src, "team.json"), Path.Combine(target, "team.json"));
+            foreach (var f in Directory.GetFiles(Path.Combine(src, "log")))
+                File.Copy(f, Path.Combine(target, "log", Path.GetFileName(f)));
+            var nokLog = Path.Combine(target, "log", p.Nok.State.DeviceId + ".jsonl");
+            var lines = File.ReadAllLines(nokLog);
+            var last = lines.Last(l => l.Contains("draft layout"));
+            var forged = last.Replace("draft layout", "DRAFT layout");
+            File.AppendAllText(nokLog, forged + "\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(target, "log", Guid.NewGuid().ToString("D") + ".jsonl"), lines[0] + "\n" + lines[1] + "\n", new UTF8Encoding(false));
+            var r0 = TeamFolder.Read(target)!;
+            Assert.Equal(2, r0.Bad);
+            var summary = TeamFolder.Summary(TeamFold.Fold(r0.Genesis, r0.Lines), r0.Bad);
+            File.WriteAllText(Path.Combine(target, "expected.json"), summary.ToJsonString(new() { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+        }
+        if (!File.Exists(Path.Combine(target, "team.json"))) return;
+        var r = TeamFolder.Read(target)!;
+        var mine = TeamFolder.Summary(TeamFold.Fold(r.Genesis, r.Lines), r.Bad);
+        Assert.Equal(Canon(JsonNode.Parse(File.ReadAllText(Path.Combine(target, "expected.json")))!), Canon(mine));
+    }
+
+    /// <summary>The folder the Mac's regression wrote gives the same state here.</summary>
+    [Fact]
+    public void Mac_team_fixture_gives_the_same_state()
+    {
+        var mac = Path.Combine(RepoRoot(), "shared", "fixtures", "team-mac");
+        if (!File.Exists(Path.Combine(mac, "team.json"))) return;
+        var r = TeamFolder.Read(mac)!;
+        var mine = TeamFolder.Summary(TeamFold.Fold(r.Genesis, r.Lines), r.Bad);
+        Assert.Equal(Canon(JsonNode.Parse(File.ReadAllText(Path.Combine(mac, "expected.json")))!), Canon(mine));
+    }
+}

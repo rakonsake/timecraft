@@ -1,0 +1,63 @@
+{
+  "assigns": {
+    "86ee4ffc-8e1a-4826-bdf6-5a035f814aca_05a682e7-c4c2-44d6-8818-4e72533d797f": {
+      "access": "manager",
+      "role": null
+    },
+    "86ee4ffc-8e1a-4826-bdf6-5a035f814aca_f1af5dec-0619-4f0f-87d1-f78f6bbcfd99": {
+      "access": "contributor",
+      "role": null
+    }
+  },
+  "bad": 2,
+  "devices": {
+    "fd9b0934-a0c6-4cb0-8c34-0ef14faf5999": {
+      "member": "05a682e7-c4c2-44d6-8818-4e72533d797f",
+      "revoked": false
+    },
+    "2d9a94ba-0f08-4e22-8e99-ed8b0aff9211": {
+      "member": "f1af5dec-0619-4f0f-87d1-f78f6bbcfd99",
+      "revoked": false
+    }
+  },
+  "entries": {
+    "0cb3de7c-42f3-4255-8dae-8cb432c8e664@05a682e7-c4c2-44d6-8818-4e72533d797f": {
+      "end": "2027-01-15T08:03:20Z",
+      "note": "draft",
+      "role": null,
+      "start": "2027-01-15T08:01:40Z"
+    },
+    "40abe254-9888-4e69-b2f4-97e899ff1471@f1af5dec-0619-4f0f-87d1-f78f6bbcfd99": {
+      "end": "2027-01-15T09:38:20Z",
+      "note": "draft layout",
+      "role": null,
+      "start": "2027-01-15T09:23:20Z"
+    }
+  },
+  "members": {
+    "05a682e7-c4c2-44d6-8818-4e72533d797f": {
+      "level": "owner",
+      "name": "Owner",
+      "removed": false
+    },
+    "f1af5dec-0619-4f0f-87d1-f78f6bbcfd99": {
+      "level": "member",
+      "name": "Nok",
+      "removed": false
+    }
+  },
+  "projects": {
+    "86ee4ffc-8e1a-4826-bdf6-5a035f814aca": "Website"
+  },
+  "rejected": 0,
+  "settings": {
+    "lockDays": 0,
+    "membersSeeAll": true,
+    "name": "Studio",
+    "notesVisible": true
+  },
+  "tasks": {
+    "fcb0051d-7234-4f58-be78-82b55be12d0f": "Design"
+  },
+  "team": "06a5fc03-b6e2-4cbb-a989-a89457acdebc"
+}
