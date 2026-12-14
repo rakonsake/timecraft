@@ -25,23 +25,35 @@ public static class TeamReports
         return (At(start), At(end));
     }
 
-    /// <summary>Rounded duration of a team entry, using the team's own tasks and projects.</summary>
-    public static double Duration(TimeEntry e, TeamState s, DateTimeOffset now)
+    /// <summary>
+    /// Rounded duration of a team entry, using the team's own tasks and projects. With a range, only the part
+    /// inside it: an entry across midnight (or a week or month boundary) is split between the periods, and its
+    /// rounding is shared between the parts in proportion, so it is counted once.
+    /// </summary>
+    public static double Duration(TimeEntry e, TeamState s, DateTimeOffset now, (DateTimeOffset Start, DateTimeOffset End)? range = null)
     {
-        var raw = Math.Max(0, ((e.End ?? now) - e.Start).TotalSeconds);
-        if (e.IsRunning || !s.Tasks.TryGetValue(e.TaskId, out var t)) return raw;
-        s.Projects.TryGetValue(t.ProjectId, out var p);
-        var method = t.RoundingMethod ?? p?.DefaultRoundingMethod ?? RoundingMethod.None;
-        var minutes = t.RoundingMethod is not null ? t.RoundingMinutes ?? 0 : p?.DefaultRoundingMinutes ?? 0;
-        return Tracker.Round(raw, minutes, method);
+        var end = e.End ?? now;
+        var raw = Math.Max(0, (end - e.Start).TotalSeconds);
+        var total = raw;
+        if (!e.IsRunning && s.Tasks.TryGetValue(e.TaskId, out var t))
+        {
+            s.Projects.TryGetValue(t.ProjectId, out var p);
+            var method = t.RoundingMethod ?? p?.DefaultRoundingMethod ?? RoundingMethod.None;
+            var minutes = t.RoundingMethod is not null ? t.RoundingMinutes ?? 0 : p?.DefaultRoundingMinutes ?? 0;
+            total = Tracker.Round(raw, minutes, method);
+        }
+        if (range is not { } r) return total;
+        if (raw <= 0) return 0;
+        var overlap = Math.Max(0, ((end < r.End ? end : r.End) - (e.Start > r.Start ? e.Start : r.Start)).TotalSeconds);
+        return total * overlap / raw;
     }
 
     /// <summary>The role's rate wins over the task's and the project's.</summary>
-    public static double Amount(TimeEntry e, TeamState s, DateTimeOffset now)
+    public static double Amount(TimeEntry e, TeamState s, DateTimeOffset now, (DateTimeOffset Start, DateTimeOffset End)? range = null)
     {
         if (!s.Tasks.TryGetValue(e.TaskId, out var t) || !t.Billable) return 0;
         var rate = s.RoleRate(e) ?? t.HourlyRate ?? (s.Projects.TryGetValue(t.ProjectId, out var p) ? p.DefaultHourlyRate : 0);
-        return Duration(e, s, now) / 3600 * rate;
+        return Duration(e, s, now, range) / 3600 * rate;
     }
 
     public static List<TimeEntry> InRange(TeamState s, Guid me, (DateTimeOffset Start, DateTimeOffset End) r, DateTimeOffset now) =>
@@ -54,12 +66,12 @@ public static class TeamReports
 
     public sealed record Row(string Key, string Name, string Color, double Seconds);
 
-    public static List<Row> Rows(IEnumerable<TimeEntry> entries, TeamState s, TeamGrouping g, DateTimeOffset now)
+    public static List<Row> Rows(IEnumerable<TimeEntry> entries, TeamState s, TeamGrouping g, DateTimeOffset now, (DateTimeOffset Start, DateTimeOffset End)? range = null)
     {
         var rows = new Dictionary<string, Row>();
         foreach (var e in entries)
         {
-            var d = Duration(e, s, now);
+            var d = Duration(e, s, now, range);
             Row r;
             switch (g)
             {
@@ -82,20 +94,21 @@ public static class TeamReports
     }
 
     /// <summary>Hours per person on the busiest projects (up to six).</summary>
-    public static (List<Project> Projects, List<(TeamMember Member, double[] Seconds)> People) Matrix(IReadOnlyList<TimeEntry> entries, TeamState s, DateTimeOffset now)
+    public static (List<Project> Projects, List<(TeamMember Member, double[] Seconds)> People) Matrix(IReadOnlyList<TimeEntry> entries, TeamState s, DateTimeOffset now, (DateTimeOffset Start, DateTimeOffset End)? range = null)
     {
         var projects = entries.GroupBy(e => s.ProjectOfTask(e.TaskId))
-            .Select(g => (Id: g.Key, Total: g.Sum(e => Duration(e, s, now))))
+            .Select(g => (Id: g.Key, Total: g.Sum(e => Duration(e, s, now, range))))
             .Where(x => x.Id is { } id && s.Projects.ContainsKey(id))
             .OrderByDescending(x => x.Total).Take(6).Select(x => s.Projects[x.Id!.Value]).ToList();
         var people = entries.Select(e => e.MemberId).OfType<Guid>().Distinct()
             .Where(s.Members.ContainsKey).Select(m => s.Members[m]).OrderBy(m => m.Name, StringComparer.CurrentCulture)
-            .Select(m => (m, projects.Select(p => entries.Where(e => e.MemberId == m.Id && s.ProjectOfTask(e.TaskId) == p.Id).Sum(e => Duration(e, s, now))).ToArray()))
+            .Select(m => (m, projects.Select(p => entries.Where(e => e.MemberId == m.Id && s.ProjectOfTask(e.TaskId) == p.Id).Sum(e => Duration(e, s, now, range))).ToArray()))
             .ToList();
         return (projects, people);
     }
 
-    public static byte[] Csv(IEnumerable<TimeEntry> entries, TeamState s, Guid? me, string teamName, DateTimeOffset now)
+    /// <summary>Hours and Amount count only the part of each entry inside the range (Start/End are the whole entry), so an entry across midnight is never billed twice by two exports.</summary>
+    public static byte[] Csv(IEnumerable<TimeEntry> entries, TeamState s, Guid? me, string teamName, DateTimeOffset now, (DateTimeOffset Start, DateTimeOffset End)? range = null)
     {
         static string F2(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
         var sb = new StringBuilder("Member,Role,Source,Client,Project,Task,Start,End,Hours,Amount,Note\n");
@@ -110,7 +123,7 @@ public static class TeamReports
                 e.MemberId is { } m && s.Members.TryGetValue(m, out var mm) ? mm.Name : "",
                 e.RoleId is { } r && s.Roles.TryGetValue(r, out var rr) ? rr.Name : "",
                 teamName, c?.Name ?? "", p?.Name ?? "", t?.Name ?? "", TcJson.FormatDate(e.Start), e.End is { } end ? TcJson.FormatDate(end) : "",
-                F2(Duration(e, s, now) / 3600), F2(Amount(e, s, now)), note,
+                F2(Duration(e, s, now, range) / 3600), F2(Amount(e, s, now, range)), note,
             ];
             sb.Append(string.Join(",", fields.Select(Exporter.CsvField))).Append('\n');
         }

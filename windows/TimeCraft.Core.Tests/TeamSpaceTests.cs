@@ -179,6 +179,152 @@ public class TeamSpaceTests : IDisposable
         Assert.Empty(new TeamManager(p.NokStore, new NoKeyProtection(), "m2").Spaces);
     }
 
+    static int Deletions(string shared) =>
+        TeamFolder.Read(TeamFolder.For(shared)) is { } r ? r.Lines.Count(l => l.Del) : -1;
+
+    static TeamState Folded(string shared)
+    {
+        var r = TeamFolder.Read(TeamFolder.For(shared))!;
+        return TeamFold.Fold(r.Genesis, r.Lines);
+    }
+
+    [Theory]
+    [InlineData("corrupt")]
+    [InlineData("missing")]
+    public void An_unreadable_or_missing_local_copy_is_rebuilt_and_deletes_nothing(string how)
+    {
+        var p = Setup();
+        p.OwnerStore.Save();
+        var mine = Path.Combine(p.Owner.Dir, "mine.json");
+        Assert.True(File.Exists(mine));
+        if (how == "corrupt") File.WriteAllText(mine, "broken"); else File.Delete(mine);
+
+        // Restart.
+        var store = new DataStore(p.OwnerStore.Folder);
+        store.Load();
+        Assert.False(store.LoadFailed);
+        Assert.DoesNotContain(store.Data.Projects, x => x.Id == p.Project.Id);
+        var mgr = new TeamManager(store, new NoKeyProtection(), "m1");
+        var space = Assert.Single(mgr.Spaces);
+        Assert.True(space.NeedsRecovery);
+        store.Save();   // an unrelated save must not hide the damage
+        Assert.True(space.NeedsRecovery);
+        if (how == "corrupt") Assert.Single(Directory.GetFiles(space.Dir, "mine.json.unreadable-*"));
+
+        Assert.True(space.SyncNow());
+        Assert.Equal(0, Deletions(Shared));
+        Assert.Contains(store.Data.Projects, x => x.Id == p.Project.Id);
+        Assert.Single(store.Data.Entries, e => e.Note == "draft");
+        Assert.False(space.NeedsRecovery);
+        Assert.True(File.Exists(mine));
+        Assert.Contains("rebuilt", space.LastError);
+        p.Nok.SyncNow();
+        Assert.Contains(p.NokStore.Data.Projects, x => x.Id == p.Project.Id);
+    }
+
+    [Fact]
+    public void An_edit_that_cannot_be_written_is_kept_and_sent_later()
+    {
+        var p = Setup();
+        var log = Path.Combine(TeamFolder.For(Shared), "log");
+        var e = p.OwnerStore.Data.Entries.Single(x => x.Note == "draft");
+        Directory.Move(log, log + "-away");
+        File.WriteAllText(log, "unavailable");
+        e.Note = "after";
+        p.OwnerStore.Save();
+        Assert.False(p.Owner.SyncNow());
+        Assert.True(p.Owner.LastPushFailed);
+        Assert.Equal("after", p.OwnerStore.Data.Entries.Single(x => x.Id == e.Id).Note);
+        File.Delete(log);
+        Directory.Move(log + "-away", log);
+        Assert.True(p.Owner.SyncNow());
+        Assert.Equal("after", p.OwnerStore.Data.Entries.Single(x => x.Id == e.Id).Note);
+        Assert.Contains(Folded(Shared).Entries.Values, x => x.Note == "after");
+    }
+
+    [Fact]
+    public void A_failed_move_keeps_the_project_personal_and_a_retry_moves_it_once()
+    {
+        var p = Setup();
+        var extra = new Project { Name = "Move me" };
+        var t = new TaskItem { Name = "Work", ProjectId = extra.Id };
+        p.OwnerStore.Data.Projects.Add(extra);
+        p.OwnerStore.Data.Tasks.Add(t);
+        p.OwnerStore.Data.Entries.Add(new TimeEntry { TaskId = t.Id, Start = At(5000), End = At(5600) });
+        p.OwnerStore.Save();
+        var log = Path.Combine(TeamFolder.For(Shared), "log");
+        Directory.Move(log, log + "-away");
+        File.WriteAllText(log, "unavailable");
+        Assert.Throws<InvalidOperationException>(() => p.Owner.Share(extra.Id));
+        Assert.Null(p.OwnerStore.Data.Projects.Single(x => x.Id == extra.Id).TeamId);
+        Assert.Single(p.OwnerStore.Data.Entries, e => e.TaskId == t.Id);
+        File.Delete(log);
+        Directory.Move(log + "-away", log);
+        p.Owner.Share(extra.Id);
+        Assert.Equal(p.Owner.Id, p.OwnerStore.Data.Projects.Single(x => x.Id == extra.Id).TeamId);
+        Assert.Single(p.OwnerStore.Data.Entries, e => e.TaskId == t.Id);
+        Assert.True(Folded(Shared).Projects.ContainsKey(extra.Id));
+    }
+
+    [Fact]
+    public void Leaving_while_timing_stops_the_team_timer_and_kept_hours_keep_their_rate()
+    {
+        var p = Setup();
+        var role = new TeamRole { Name = "Designer", ColorHex = "#EC4899", HourlyRate = 600 };
+        p.Owner.Save(role);
+        var a = p.Owner.Team!.Assigns[TeamAssign.Key(p.Project.Id, p.Nok.Me!.Value)];
+        p.Owner.Save(new TeamAssign { ProjectId = a.ProjectId, MemberId = a.MemberId, Access = a.Access, RoleId = role.Id });
+        p.Nok.SyncNow();
+        var mgr = new TeamManager(p.NokStore, new NoKeyProtection(), "m2");
+        var tr = new Tracker(p.NokStore) { Teams = mgr };
+        var done = tr.Start(p.Task.Id, At(1000))!;
+        tr.Stop(done.Id, At(4600), prompt: false);        // one hour as Designer
+        tr.Start(p.Task.Id, Clock.Now().AddMinutes(-5));  // still running
+        p.NokStore.Save();
+        var space = Assert.Single(mgr.Spaces);
+        Assert.True(space.SyncNow());
+        Assert.Contains(Folded(Shared).Entries.Values, e => e.IsRunning);
+
+        mgr.Leave(space, keepMine: true);
+        Assert.DoesNotContain(Folded(Shared).Entries.Values, e => e.IsRunning);
+        Assert.Equal(0, Deletions(Shared));
+        tr.Teams = null;
+        var kept = p.NokStore.Data.Entries.Single(e => e.Start == At(1000));
+        Assert.Null(kept.RoleId);
+        Assert.Equal(600, tr.Amount(kept), 6);
+    }
+
+    [Fact]
+    public void Team_totals_count_an_entry_across_midnight_once()
+    {
+        var p = Setup();
+        var midnight = new DateTimeOffset(2026, 12, 14, 0, 0, 0, TimeSpan.FromHours(7));
+        var e = p.OwnerStore.Data.Entries.Single(x => x.Note == "draft");
+        e.Start = midnight.AddMinutes(-30);
+        e.End = midnight.AddMinutes(30);
+        p.OwnerStore.Data.Projects.Single(x => x.Id == p.Project.Id).DefaultHourlyRate = 600;
+        p.OwnerStore.Save();
+        p.Owner.SyncNow();
+        var s = p.Owner.Team!;
+        var me = p.Owner.Me!.Value;
+        var now = midnight.AddHours(4);
+        double seconds = 0, amount = 0;
+        foreach (var start in new[] { midnight.AddDays(-1), midnight })
+        {
+            var day = (start, start.AddDays(1));
+            var items = TeamReports.InRange(s, me, day, now);
+            var part = items.Sum(x => TeamReports.Duration(x, s, now, day));
+            Assert.Equal(1800, part, 6);
+            seconds += part;
+            amount += items.Sum(x => TeamReports.Amount(x, s, now, day));
+            Assert.Equal(1800, TeamReports.Rows(items, s, TeamGrouping.People, now, day).Sum(r => r.Seconds), 6);
+        }
+        Assert.Equal(3600, seconds, 6);
+        Assert.Equal(600, amount, 6);
+        var week = (midnight.AddDays(-3), midnight.AddDays(4));
+        Assert.Equal(3600, TeamReports.InRange(s, me, week, now).Sum(x => TeamReports.Duration(x, s, now, week)), 6);
+    }
+
     [Fact]
     public void An_owner_leaving_does_not_delete_the_team_records()
     {

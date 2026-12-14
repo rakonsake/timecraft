@@ -55,7 +55,7 @@ public sealed class TeamPage(Guid teamId) : PageBase
         var now = Clock.Now();
         var range = TeamReports.Interval(period, now, CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek);
         var entries = TeamReports.InRange(s, me, range, now);
-        var total = entries.Sum(e => TeamReports.Duration(e, s, now));
+        var total = entries.Sum(e => TeamReports.Duration(e, s, now, range));
         var live = TeamReports.Live(s, me);
         var page = Ui.Col();
         page.Spacing = 14;
@@ -79,7 +79,7 @@ public sealed class TeamPage(Guid teamId) : PageBase
             Ui.Combo(Enum.GetValues<TeamPeriod>().Select(p => (p, TeamReports.Label(p))), period, v => { period = v; Refresh(); }, 140),
             Ui.Combo(Enum.GetValues<TeamGrouping>().Select(g => (g, "By " + g.ToString().ToLowerInvariant())), grouping, v => { grouping = v; Refresh(); }, 140),
             Ui.Button("Export CSV…", () => _ = Ui.SaveBytes($"{space.Name} {TeamReports.Label(period)}.csv", "CSV", ".csv",
-                TeamReports.Csv(entries, s, me, space.Name, Clock.Now())), ""),
+                TeamReports.Csv(entries, s, me, space.Name, Clock.Now(), range)), ""),
             Ui.Button("People & Roles", () => _ = TeamDialogs.People(space), ""),
             space.IsAdmin ? Ui.Button("Team Settings", () => _ = TeamDialogs.Settings(space), "") : null,
             Ui.IconButton("", "Sync now", () => App.SyncTeams(announce: true))));
@@ -111,7 +111,7 @@ public sealed class TeamPage(Guid teamId) : PageBase
         }
 
         page.Children.Add(Ui.Subheading("Time by " + grouping.ToString().ToLowerInvariant()));
-        var rows = TeamReports.Rows(entries, s, grouping, now);
+        var rows = TeamReports.Rows(entries, s, grouping, now, range);
         if (rows.Count == 0) page.Children.Add(Ui.Text("No time in this period.", secondary: true));
         var max = Math.Max(1, rows.Select(r => r.Seconds).DefaultIfEmpty(1).Max());
         foreach (var r in rows)
@@ -132,7 +132,7 @@ public sealed class TeamPage(Guid teamId) : PageBase
             page.Children.Add(g);
         }
 
-        var (projects, people) = TeamReports.Matrix(entries, s, now);
+        var (projects, people) = TeamReports.Matrix(entries, s, now, range);
         if (projects.Count > 0 && people.Count > 1)
         {
             page.Children.Add(Ui.Subheading("People × projects"));

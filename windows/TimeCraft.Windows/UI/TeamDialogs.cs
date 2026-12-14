@@ -21,10 +21,13 @@ internal static class TeamDialogs
     /// <summary>Runs a team action and shows its error instead of crashing.</summary>
     static async Task Run(TeamSpace s, Action action)
     {
+        string? failed = null;
         try { action(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { s.LastError = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { failed = e.Message; }
+        App.Tracker.NotifyReplaced();
         App.SyncTeams(announce: true);
-        if (s.LastError is { } err) await Ui.Info(s.Name, err);
+        // The sync above starts with a clean error, so keep the action's own error.
+        if ((failed ?? s.LastError) is { } err) await Ui.Info(s.Name, err);
     }
 
     static StackPanel ColorPicker(string current, Action<string> picked)
@@ -393,6 +396,8 @@ internal static class TeamDialogs
         if (r == ContentDialogResult.None) return;
         try
         {
+            // A Focus session on one of this team's tasks ends with the team.
+            if (App.Focus.IsActive && App.Focus.TaskId is { } ft && App.Tracker.TeamOfTask(ft) == space.Id) App.Focus.Stop();
             App.SaveNow();
             App.Teams.Leave(space, keepMine: r == ContentDialogResult.Primary);
         }

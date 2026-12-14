@@ -95,11 +95,18 @@ public static class TeamSlices
             var mine = Path.Combine(dir, "mine.json");
             if (!File.Exists(Path.Combine(dir, "space.json")) || !File.Exists(mine)) continue;
             try { Merge(DataStore.Decode(File.ReadAllBytes(mine)), into); }
-            catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException or ArgumentException or InvalidOperationException) { }
+            catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                // Unreadable: keep it for the person, and make this team rebuild from its folder
+                // instead of reading the missing records as deletions.
+                try { File.Move(mine, mine + ".unreadable-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds()); } catch (Exception m) when (m is IOException or UnauthorizedAccessException) { }
+                try { File.WriteAllBytes(Path.Combine(dir, TeamSpace.RecoverMarker), []); } catch (Exception m) when (m is IOException or UnauthorizedAccessException) { }
+            }
         }
     }
 
-    public static void SaveLocal(string appFolder, AppData d)
+    /// <param name="force">Write this team's copy even when it holds nothing (after rebuilding it).</param>
+    public static void SaveLocal(string appFolder, AppData d, Guid? force = null)
     {
         var root = TeamsFolder(appFolder);
         if (!Directory.Exists(root)) return;
@@ -108,7 +115,9 @@ public static class TeamSlices
         {
             if (!Guid.TryParse(Path.GetFileName(dir), out var team) || !File.Exists(Path.Combine(dir, "space.json"))) continue;
             var mine = Path.Combine(dir, "mine.json");
-            if (!teams.Contains(team) && !File.Exists(mine)) continue;
+            // A team waiting to be rebuilt keeps no copy until it is rebuilt (an empty one would hide the problem).
+            if (team != force && File.Exists(Path.Combine(dir, TeamSpace.RecoverMarker))) continue;
+            if (team != force && !teams.Contains(team) && !File.Exists(mine)) continue;
             AtomicFile.Write(mine, DataStore.Encode(Team(d, team)));
         }
     }
@@ -286,6 +295,17 @@ public sealed class TeamSpace
     public bool IsAdmin => Team?.IsAdmin(Me) ?? false;
     /// <summary>Changes the last sync had to undo because this person may not make them.</summary>
     public int LastReverted { get; private set; }
+    /// <summary>The last sync could not write this computer's changes to the team folder.</summary>
+    public bool LastPushFailed { get; private set; }
+
+    public const string RecoverMarker = "recover";
+    /// <summary>
+    /// This computer's copy of the team's records (mine.json) was unreadable, or is gone although it had
+    /// synced records before. Until it is rebuilt from the team folder nothing here is trusted:
+    /// no changes and no deletions are sent.
+    /// </summary>
+    public bool NeedsRecovery =>
+        File.Exists(Path.Combine(Dir, RecoverMarker)) || (State.Base.Count > 0 && !File.Exists(Path.Combine(Dir, "mine.json")));
     /// <summary>Renaming, archiving or deleting the team's projects: owners and admins.</summary>
     public bool CanChangeProjects => IsAdmin;
     /// <summary>Adding or changing tasks: owners, admins and the project's managers.</summary>
@@ -477,12 +497,12 @@ public sealed class TeamSpace
 
     // MARK: Reading
 
-    void Pull()
+    bool Pull()
     {
         var logDir = Path.Combine(State.FolderPath, "log");
         string[] files;
-        try { files = Directory.Exists(logDir) ? Directory.GetFiles(logDir, "*.jsonl") : []; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LastError = "Could not read the team folder: " + e.Message; return; }
+        try { files = Directory.GetFiles(logDir, "*.jsonl"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LastError = "Could not read the team folder: " + e.Message; return false; }
         var mirror = Path.Combine(Dir, "mirror");
         Directory.CreateDirectory(mirror);
         foreach (var path in files.OrderBy(f => f, StringComparer.Ordinal))
@@ -562,6 +582,7 @@ public sealed class TeamSpace
             State.Tails[name] = Convert.ToBase64String(tailBytes);
         }
         ReadRequests();
+        return true;
     }
 
     void ReadRequests()
@@ -650,12 +671,17 @@ public sealed class TeamSpace
     }
 
     /// <summary>Sends this computer's changes to team records, reads everyone's logs, and updates the local data.</summary>
-    public void SyncNow()
+    /// <returns>False when this computer's changes could not be sent or the team folder could not be read.</returns>
+    public bool SyncNow()
     {
-        if (genesis is null) return;
+        if (genesis is null || Detached) return false;
         LastError = null;
         LastReverted = 0;
-        if (Team is { } s && Me is { } me && !store.LoadFailed)
+        LastPushFailed = false;
+        var recovering = NeedsRecovery;
+        // Rebuilding: forget what was last applied, so nothing missing here reads as a deletion.
+        if (recovering) State.Base.Clear();
+        if (Team is { } s && Me is { } me && !store.LoadFailed && !recovering)
         {
             var d = store.Data;
             var changes = new List<Change>();
@@ -691,19 +717,39 @@ public sealed class TeamSpace
             {
                 HeldDeletions = deletions;
                 LastError = $"Team sync paused: this computer would delete {deletions} of {State.Base.Count} team records.";
-                return;
+                return false;
             }
             allowMassDeleteOnce = false;
             HeldDeletions = null;
-            if (changes.Count > 0) Write(changes);
+            if (changes.Count > 0 && !Write(changes))
+            {
+                // Keep this computer's edits: they stay in the data (and mine.json), the baseline stays
+                // as it was, and they are sent again at the next sync.
+                LastPushFailed = true;
+                return false;
+            }
             LastReverted = reverted;
             if (reverted > 0) LastError = $"{Name}: {reverted} change(s) to team records were not allowed for you and were undone.";
         }
-        Pull();
+        // Without a fresh read of the folder, the folded state may lack records just sent; applying it would remove them here.
+        if (!Pull()) return false;
         Refold();
         ApplyToStore();
+        if (recovering) FinishRecovery();
         State.LastSync = DateTimeOffset.UtcNow;
         SaveLocal();
+        return true;
+    }
+
+    /// <summary>Set while leaving: this space never syncs again.</summary>
+    public bool Detached { get; set; }
+
+    void FinishRecovery()
+    {
+        try { TeamSlices.SaveLocal(store.Folder, store.Data, force: Id); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LastError = "Could not save this computer's copy of the team: " + e.Message; return; }
+        File.Delete(Path.Combine(Dir, RecoverMarker));
+        LastError = $"{Name}: this computer's copy of the team could not be read, so it was rebuilt from the team folder. Nothing was deleted from the team. Changes not yet sent from this computer, and private diary notes on team entries, may be missing; an unreadable copy is kept in the team's folder.";
     }
 
     /// <summary>Replaces this team's records in the local data with what the team folder says.</summary>
@@ -787,19 +833,38 @@ public sealed class TeamSpace
                 projectMap[p.Id] = np.Id;
                 d.Projects.Add(np);
             }
+            // Keep what the hours were worth: each copied task gets the rate its entries had in the team
+            // (a role's own rate wins). Entries of one task at different rates go to one task per rate.
+            double RateOf(TimeEntry e)
+            {
+                var t = slice.Tasks.FirstOrDefault(x => x.Id == e.TaskId);
+                return Team?.RoleRate(e) ?? t?.HourlyRate ?? slice.Projects.FirstOrDefault(x => x.Id == t?.ProjectId)?.DefaultHourlyRate ?? 0;
+            }
+            var rateTask = new Dictionary<(Guid, double), Guid>();
             foreach (var t in slice.Tasks.Where(t => usedTasks.Contains(t.Id)))
             {
-                var nt = Clone(t);
-                nt.Id = Guid.NewGuid();
-                nt.ProjectId = projectMap.GetValueOrDefault(t.ProjectId, t.ProjectId);
-                taskMap[t.Id] = nt.Id;
-                d.Tasks.Add(nt);
+                var rates = slice.Entries.Where(e => e.TaskId == t.Id).Select(RateOf).Distinct().Order().ToList();
+                for (var n = 0; n < rates.Count; n++)
+                {
+                    var nt = Clone(t);
+                    nt.Id = Guid.NewGuid();
+                    nt.ProjectId = projectMap.GetValueOrDefault(t.ProjectId, t.ProjectId);
+                    nt.HourlyRate = rates[n];
+                    if (n > 0)
+                    {
+                        var role = slice.Entries.FirstOrDefault(e => e.TaskId == t.Id && RateOf(e) == rates[n])?.RoleId is { } rid && Team?.Roles.TryGetValue(rid, out var r) == true ? r!.Name : null;
+                        nt.Name = $"{t.Name} ({role ?? rates[n].ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "/h"})";
+                    }
+                    rateTask[(t.Id, rates[n])] = nt.Id;
+                    if (n == 0) taskMap[t.Id] = nt.Id;
+                    d.Tasks.Add(nt);
+                }
             }
             foreach (var e in slice.Entries)
             {
                 var ne = Clone(e);
                 ne.Id = Guid.NewGuid();
-                ne.TaskId = taskMap.GetValueOrDefault(e.TaskId, e.TaskId);
+                ne.TaskId = rateTask.TryGetValue((e.TaskId, RateOf(e)), out var rt) ? rt : taskMap.GetValueOrDefault(e.TaskId, e.TaskId);
                 ne.MemberId = null;
                 ne.RoleId = null;
                 ne.End ??= Clock.NowWholeSeconds();
@@ -850,6 +915,7 @@ public sealed class TeamSpace
     {
         if (!IsAdmin || Me is not { } me) throw new InvalidOperationException("Only the owner or an admin can add projects to the team.");
         store.BackupNow();
+        var before = DataStore.Decode(DataStore.Encode(store.Data));
         var d = store.Data;
         var p = d.Projects.FirstOrDefault(x => x.Id == projectId);
         if (p is null || p.TeamId is not null) return;
@@ -870,8 +936,15 @@ public sealed class TeamSpace
         var tids = d.Tasks.Where(t => t.ProjectId == projectId).Select(t => t.Id).ToHashSet();
         foreach (var e in d.Entries.Where(e => tids.Contains(e.TaskId))) e.MemberId = me;
         store.Save();
+        // The project leaves the personal data only once the team folder has taken it.
+        if (!SyncNow() && LastPushFailed)
+        {
+            var error = LastError;
+            store.Data = before;
+            store.Save();
+            throw new InvalidOperationException("The project stays personal: " + (error ?? "the team folder could not be written."));
+        }
         Write([new Change("assign", TeamAssign.Key(projectId, me), new TeamAssign { ProjectId = projectId, MemberId = me, Access = ProjectAccess.Manager }.ToJson())]);
-        SyncNow();
     }
 
     public void MoveLocalFilesAway()
@@ -945,6 +1018,17 @@ public sealed class TeamManager : ITeamInfo
 
     public void Leave(TeamSpace s, bool keepMine)
     {
+        // A timer left running would keep running in the team's records: stop it and send the stop first.
+        var running = store.Data.Entries.Where(e => e.IsRunning && TeamSlices.TeamOfTask(store.Data, e.TaskId) == s.Id).ToList();
+        if (running.Count > 0)
+        {
+            var now = Clock.NowWholeSeconds();
+            foreach (var e in running) e.End = now < e.Start ? e.Start : now;
+            store.Save();
+            if (!s.SyncNow())
+                throw new InvalidOperationException($"Your timer was stopped, but the stop could not be sent to the team folder, so this computer is still in {s.Name}. Try again when the folder is available. {s.LastError}");
+        }
+        s.Detached = true;
         store.BackupNow();
         s.RemoveFromStore(keepMine);
         Spaces.Remove(s);
