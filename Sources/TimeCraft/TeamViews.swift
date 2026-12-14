@@ -123,6 +123,26 @@ struct TeamDashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var pickers: some View {
+        Group {
+            Picker("Period", selection: $period) { ForEach(TeamPeriod.allCases) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            Picker("Group by", selection: $grouping) { ForEach(TeamGrouping.allCases) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
+    }
+
+    private func actions(_ inRange: [TimeEntry], _ s: TeamState) -> some View {
+        Group {
+            Button { export(inRange, s) } label: { Label("Export CSV…", systemImage: "square.and.arrow.up") }
+                .disabled(inRange.isEmpty).fixedSize()
+            Button { showMembers = true } label: { Label("People & Roles", systemImage: "person.2") }.fixedSize()
+            if space.isAdmin {
+                Button { showSettings = true } label: { Label("Team Settings", systemImage: "gearshape") }.fixedSize()
+            }
+        }
+    }
+
     private func content(_ s: TeamState, _ me: UUID) -> some View {
         let now = clock.now
         let range = period.interval(now: now)
@@ -142,17 +162,15 @@ struct TeamDashboardView: View {
                     .padding(10)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
                 }
-                HStack(spacing: 12) {
-                    Picker("Period", selection: $period) { ForEach(TeamPeriod.allCases) { Text($0.rawValue).tag($0) } }
-                        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 300)
-                    Picker("Group by", selection: $grouping) { ForEach(TeamGrouping.allCases) { Text($0.rawValue).tag($0) } }
-                        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 260)
-                    Spacer()
-                    Button { export(inRange, s) } label: { Label("Export CSV…", systemImage: "square.and.arrow.up") }
-                        .disabled(inRange.isEmpty)
-                    Button { showMembers = true } label: { Label("People & Roles", systemImage: "person.2") }
-                    if space.isAdmin {
-                        Button { showSettings = true } label: { Label("Team Settings", systemImage: "gearshape") }
+                if let err = space.lastError {
+                    Label(err, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).readingFont(-1)
+                }
+                // One row when it fits; otherwise the buttons move under the pickers instead of being cut off.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { pickers; Spacer(minLength: 8); actions(inRange, s) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) { pickers }
+                        HStack(spacing: 12) { actions(inRange, s) }
                     }
                 }
                 HStack(spacing: 10) {
@@ -282,7 +300,7 @@ struct TeamDashboardView: View {
             lines.append(fields.map(Exporter.csvField).joined(separator: ","))
         }
         do { try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url, options: .atomic) }
-        catch { space.lastError = "Export failed: " + error.localizedDescription }
+        catch { store.lastError = "Export failed: " + error.localizedDescription }
     }
 }
 
@@ -757,7 +775,7 @@ private struct TeamStatusSection: View {
             LabeledContent("You", value: space.me.flatMap { space.state?.members[$0] }.map { "\($0.name) · \($0.level.label)" } ?? (space.wasRefused ? "Not approved" : "Waiting for approval"))
             LabeledContent("This Mac's code", value: space.myCode)
             if let s = space.state {
-                LabeledContent("People and devices", value: "\(s.members.values.filter { $0.removedAt == nil }.count) people · \(s.devices.values.filter { $0.memberID != nil && $0.revokedAt == nil }.count) devices")
+                LabeledContent("People and devices", value: plural(s.members.values.filter { $0.removedAt == nil }.count, "person", "people") + " · " + plural(s.devices.values.filter { $0.memberID != nil && $0.revokedAt == nil }.count, "device", "devices"))
             }
             if let last = space.lastSync { LabeledContent("Last sync", value: last.formatted(date: .omitted, time: .standard)) }
             if let err = space.lastError { Text(err).foregroundStyle(.orange) }
@@ -896,6 +914,10 @@ struct JoinTeamSheet: View {
             }
             .padding()
         }
-        .frame(width: 500)
+        // A grouped Form sheet keeps the height it opened with; leave room for the team preview.
+        .frame(width: 500, height: 380)
     }
 }
+
+/// "1 person", "2 people".
+func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }

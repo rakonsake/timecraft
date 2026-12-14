@@ -104,7 +104,11 @@ public sealed class Tracker(DataStore store)
     public bool IsBillable(TimeEntry e) => Task(e.TaskId)?.Billable ?? false;
 
     public double Amount(TimeEntry e, DateTimeOffset? now = null) =>
-        Task(e.TaskId) is { Billable: true } t ? Duration(e, now) / 3600 * Rate(t) : 0;
+        Task(e.TaskId) is { Billable: true } t ? Duration(e, now) / 3600 * (RoleRate(e) ?? Rate(t)) : 0;
+
+    /// <summary>On a team project, a role with its own hourly rate wins over the task's rate (as in the team's reports).</summary>
+    public double? RoleRate(TimeEntry e) =>
+        e.RoleId is { } role && TeamOfTask(e.TaskId) is { } team ? Teams?.Role(team, role)?.HourlyRate : null;
 
     public double TotalSeconds(Guid taskId) => Data.Entries.Where(e => e.TaskId == taskId).Sum(e => Duration(e));
 

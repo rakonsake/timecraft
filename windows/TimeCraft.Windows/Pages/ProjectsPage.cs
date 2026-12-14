@@ -144,13 +144,16 @@ public sealed class ProjectsPage : PageBase
         if (p.Archived) summary.Add("archived");
 
         var menu = new MenuFlyout();
-        AddItem(menu, "New task", () => _ = Dialogs.EditTask(null, p.Id));
-        AddItem(menu, "Edit project", () => _ = Dialogs.EditProject(p));
         var team = p.TeamId is { } tid ? App.Teams.Space(tid) : null;
+        // Team projects: the team's permissions decide; changes made anyway would be undone at the next sync.
+        var canChange = p.TeamId is null || team?.CanChangeProjects == true;
+        var canTasks = p.TeamId is null || team?.CanChangeTasks(p.Id) == true;
+        if (canTasks) AddItem(menu, "New task", () => _ = Dialogs.EditTask(null, p.Id));
+        if (canChange) AddItem(menu, "Edit project", () => _ = Dialogs.EditProject(p));
         if (team is not null) AddItem(menu, "People on this project…", () => _ = TeamDialogs.ProjectPeople(team, p.Id));
         else if (App.Teams.Spaces.Any(x => x.IsAdmin)) AddItem(menu, "Move to a team…", () => _ = TeamDialogs.MoveToTeam(p));
-        AddItem(menu, p.Archived ? "Unarchive" : "Archive", () => Tr.SetArchived(p.Id, !p.Archived));
-        AddItem(menu, "Delete project", async () =>
+        if (canChange) AddItem(menu, p.Archived ? "Unarchive" : "Archive", () => Tr.SetArchived(p.Id, !p.Archived));
+        if (canChange) AddItem(menu, "Delete project", async () =>
         {
             var n = Tr.EntryCount(p.Id);
             if (await Ui.Confirm("Delete project?", $"\"{p.Name}\", its tasks and {Dialogs.Plural(n, "time entry")} are deleted. A backup is kept in Settings › Backups."))
@@ -163,6 +166,7 @@ public sealed class ProjectsPage : PageBase
         var more = new Button { Content = Ui.Icon(""), Flyout = menu, Padding = new Thickness(6, 2, 6, 2) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(more, "Project actions");
         var addTask = Ui.IconButton("", "New task", () => _ = Dialogs.EditTask(null, p.Id));
+        addTask.IsEnabled = canTasks;
 
         var tasks = Tr.TasksFor(p.Id).Where(t => (showCompleted || !t.Completed) && (taskFilter is null || taskFilter(t.Name))).ToList();
         var body = new StackPanel { Spacing = 2 };

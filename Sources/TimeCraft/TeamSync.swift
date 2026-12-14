@@ -515,7 +515,12 @@ final class TeamSpace: ObservableObject, Identifiable {
             allowMassDeleteOnce = false
             heldDeletions = nil
             if !changes.isEmpty { write(changes) }
-            if reverted > 0 { lastError = "\(reverted) change(s) to team records were not allowed for you and were undone." }
+            if reverted > 0 {
+                let text = "\(name): \(reverted) change(s) to team records were not allowed for you and were undone."
+                lastError = text
+                // The person is usually on another screen when this happens: show it in the main window too.
+                store.lastError = text
+            }
         }
         pull()
         refold()
@@ -721,6 +726,26 @@ final class TeamManager: ObservableObject {
     }
 
     func space(_ id: UUID?) -> TeamSpace? { spaces.first { $0.id == id } }
+
+    /// Whether this Mac may rename, archive or delete the project (personal projects: always; team projects: admins).
+    static func canChange(project p: Project) -> Bool {
+        guard let team = p.teamID else { return true }
+        guard let space = shared.space(team), let s = space.state else { return false }
+        return s.isAdmin(space.me)
+    }
+
+    /// Whether this Mac may add or change tasks in the project (team projects: admins and project managers).
+    static func canChangeTasks(project p: Project) -> Bool {
+        guard let team = p.teamID else { return true }
+        guard let space = shared.space(team), let s = space.state else { return false }
+        return s.access(space.me, project: p.id) == .manager
+    }
+
+    /// The entry's team role rate, when the role has its own rate.
+    static func roleRate(_ e: TimeEntry, team: UUID?) -> Double? {
+        guard let team else { return nil }
+        return shared.space(team)?.state?.roleRate(e)
+    }
 
     func start() {
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in

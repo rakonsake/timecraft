@@ -97,9 +97,15 @@ public class TeamSpaceTests : IDisposable
         // A contributor cannot rename the project: the change is undone on the next sync.
         p.NokStore.Data.Projects.Single(x => x.Id == p.Project.Id).Name = "Hijacked";
         p.NokStore.Save();
+        Assert.False(p.Nok.CanChangeProjects);
+        Assert.False(p.Nok.CanChangeTasks(p.Project.Id));
+        Assert.True(p.Owner.CanChangeProjects);
         p.Nok.SyncNow();
-        Assert.NotNull(p.Nok.LastError);
+        Assert.Equal(1, p.Nok.LastReverted);
+        Assert.StartsWith(p.Nok.Name + ":", p.Nok.LastError);
         Assert.Equal("Website", p.NokStore.Data.Projects.Single(x => x.Id == p.Project.Id).Name);
+        p.Nok.SyncNow();
+        Assert.Equal(0, p.Nok.LastReverted);
         p.Owner.SyncNow();
         Assert.Equal("Website", p.Owner.Team!.Projects[p.Project.Id].Name);
     }
@@ -108,7 +114,7 @@ public class TeamSpaceTests : IDisposable
     public void Timers_on_team_tasks_carry_member_and_role_and_reports_group_by_source_and_role()
     {
         var p = Setup();
-        var role = new TeamRole { Name = "Designer", ColorHex = "#EC4899" };
+        var role = new TeamRole { Name = "Designer", ColorHex = "#EC4899", HourlyRate = 600 };
         p.Owner.Save(role);
         var a = p.Owner.Team!.Assigns[TeamAssign.Key(p.Project.Id, p.Nok.Me!.Value)];
         p.Owner.Save(new TeamAssign { ProjectId = a.ProjectId, MemberId = a.MemberId, Access = a.Access, RoleId = role.Id });
@@ -125,6 +131,9 @@ public class TeamSpaceTests : IDisposable
         Assert.Equal(p.Nok.Me, e.MemberId);
         Assert.Equal(role.Id, e.RoleId);
         Assert.Null(pe.MemberId);
+        // The role's own rate wins in the normal entry totals too (10 minutes at 600/h), as in the team's reports.
+        Assert.Equal(100, tr.Amount(e), 6);
+        Assert.Equal(0, tr.Amount(pe), 6);
         var parts = tr.ReportDays(tr.Data.Entries, null);
         var bySource = tr.BuildRows(parts, ReportGrouping.Source);
         Assert.Equal(["Personal", "Studio"], bySource.Select(r => r.Name));

@@ -346,7 +346,9 @@ final class Store: ObservableObject {
 
     func amount(_ e: TimeEntry, now: Date = Date()) -> Double {
         guard let t = task(e.taskID), t.billable else { return 0 }
-        return duration(e, now: now) / 3600 * rate(for: t)
+        // On a team project, a role with its own hourly rate wins (as in the team's reports).
+        let roleRate = e.roleID == nil ? nil : TeamManager.roleRate(e, team: teamID(forTask: t.id))
+        return duration(e, now: now) / 3600 * (roleRate ?? rate(for: t))
     }
 
     func totalDuration(taskID: UUID) -> TimeInterval {

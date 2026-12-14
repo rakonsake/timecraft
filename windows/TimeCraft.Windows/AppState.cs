@@ -162,7 +162,12 @@ public sealed class AppState
         var data = TcJson.Canonical(TeamSlices.AllTeams(Store.Data));
         foreach (var s in Teams.Spaces.ToList())
         {
-            try { s.SyncNow(); }
+            try
+            {
+                s.SyncNow();
+                // The person is usually on another page when a change is undone: tell them.
+                if (s.LastReverted > 0) Notify?.Invoke("Team change undone", s.LastError ?? "");
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { s.LastError = e.Message; }
         }
         var changed = data != TcJson.Canonical(TeamSlices.AllTeams(Store.Data));

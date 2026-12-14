@@ -284,6 +284,12 @@ public sealed class TeamSpace
     public string MyCode => TeamCrypto.ShortCode(MyKey);
     public TeamLevel? MyLevel => Team?.Level(Me);
     public bool IsAdmin => Team?.IsAdmin(Me) ?? false;
+    /// <summary>Changes the last sync had to undo because this person may not make them.</summary>
+    public int LastReverted { get; private set; }
+    /// <summary>Renaming, archiving or deleting the team's projects: owners and admins.</summary>
+    public bool CanChangeProjects => IsAdmin;
+    /// <summary>Adding or changing tasks: owners, admins and the project's managers.</summary>
+    public bool CanChangeTasks(Guid projectId) => Team?.Access(Me, projectId) == ProjectAccess.Manager;
     public bool WasRefused => Team is { } t && t.Devices.TryGetValue(State.DeviceId, out var d) && d.RevokedAt is not null;
     public IEnumerable<TeamJoinRequest> OpenRequests =>
         Requests.Where(r => r.Device != State.DeviceId && !(Team?.Devices.ContainsKey(r.Device) ?? false));
@@ -648,6 +654,7 @@ public sealed class TeamSpace
     {
         if (genesis is null) return;
         LastError = null;
+        LastReverted = 0;
         if (Team is { } s && Me is { } me && !store.LoadFailed)
         {
             var d = store.Data;
@@ -689,7 +696,8 @@ public sealed class TeamSpace
             allowMassDeleteOnce = false;
             HeldDeletions = null;
             if (changes.Count > 0) Write(changes);
-            if (reverted > 0) LastError = $"{reverted} change(s) to team records were not allowed for you and were undone.";
+            LastReverted = reverted;
+            if (reverted > 0) LastError = $"{Name}: {reverted} change(s) to team records were not allowed for you and were undone.";
         }
         Pull();
         Refold();
