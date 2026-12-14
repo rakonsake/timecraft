@@ -1,4 +1,6 @@
-# TimeCraft user guide
+# TimeCraft for macOS
+
+Using a PC? See the [Windows guide](docs/WINDOWS.md), [PC and Mac sync instructions](docs/WINDOWS.md#sync-a-pc-and-mac), and [platform comparison](FEATURES.md).
 
 ## Getting started
 

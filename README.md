@@ -1,25 +1,40 @@
 # TimeCraft
 
-[![macOS CI](https://github.com/rakonsake/timecraft/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rakonsake/timecraft/actions/workflows/ci.yml) · [MIT License](LICENSE) · [Security policy](SECURITY.md)
+[![Windows CI](https://github.com/rakonsake/timecraft/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/rakonsake/timecraft/actions/workflows/windows.yml) [![macOS CI](https://github.com/rakonsake/timecraft/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rakonsake/timecraft/actions/workflows/ci.yml) · [MIT License](LICENSE)
 
-TimeCraft is a native macOS app for people who want to see where their working hours went and what they accomplished. Track time by client, project, and task, then review each session alongside notes and the documents you worked on.
+TimeCraft is a local-first time tracker for **Windows and macOS**. Start a timer on a project, record what you accomplished, and turn your week into a report. Work offline on one computer or keep your time entries in sync between a PC and a Mac. No TimeCraft account or subscription is required.
 
-Built with Swift and SwiftUI for **macOS 14 or later**. You can use it offline without a TimeCraft account or a subscription.
+| Platform | Current app | Get started |
+| --- | --- | --- |
+| Windows x64 | **0.1.0** · C# and WinUI 3 | [Find the Windows ZIP](https://github.com/rakonsake/timecraft/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess) · [Install and use](docs/WINDOWS.md) |
+| macOS 14+ | **0.9.12** · Swift and SwiftUI | [Build the Mac app](#build-on-macos) · [Mac guide](USER-GUIDE.md) |
 
-[User guide](USER-GUIDE.md) · [Feature overview](FEATURES.md) · [Sync format](SYNC_FORMAT.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Compare features](FEATURES.md) · [Sync a PC and Mac](docs/WINDOWS.md#sync-a-pc-and-mac) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-## From a timer to a weekly report
+## Install on Windows
 
-1. **Plan the work.** Create a project and add a task. Tag it with a label such as `research`.
-2. **Track a session.** Start the task timer and check elapsed time in the menu bar. For timed work and breaks, enable Focus in Settings.
-3. **Record the outcome.** Stop the timer. In Reports, expand **Sessions · comments and files** and select **Review**. Add a work note, a diary entry, or a copy of a document.
-4. **Review the week.** Search for `#research >1h` to find longer sessions. Open **Review** in the sidebar to compare weeks or months and export a PDF.
+Sign in to GitHub, open a successful [Windows workflow run on main](https://github.com/rakonsake/timecraft/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess), and download **TimeCraft-Windows-x64** under **Artifacts**. Extract the download, then extract the versioned ZIP inside it. Keep the app folder together and launch **TimeCraft.exe**.
 
-Already tracking time elsewhere? Use **Time Entries → Import** to map CSV columns and preview duplicates before importing.
+This is an unsigned x64 preview with the .NET and Windows App SDK runtimes included. Artifacts expire after 30 days. The [Windows guide](docs/WINDOWS.md) covers checksum verification, updates, and building from source.
 
-## Build and run
+## Track a workday
 
-Install Xcode or the Xcode Command Line Tools with a Swift 5.9 or newer toolchain. If needed, run `xcode-select --install` first.
+1. **Plan** — Create a project and add a task with a tag such as `research`. Set a rate and a rounding rule for billable work.
+2. **Track** — Press play on the task. Use the Windows system tray or Mac menu bar for quick controls. Turn on Focus for timed work intervals and breaks.
+3. **Reflect** — Stop the timer, add a work note, and optionally give the session a private diary entry and rating.
+4. **Report** — Search for `#research >1h`, compare time by project or day, and export entries as CSV or JSON. Import existing time records with **Time Entries → Import CSV** on Windows or **Import** on Mac.
+
+## What syncs between Windows and macOS?
+
+Choose the same private, locally synced folder on both devices in **Settings → Sync**. TimeCraft exchanges clients, projects, tasks, time entries (including running timers), and Focus history. Each device keeps its own settings. Sync is optional.
+
+**Work notes are readable in sync logs.** Check diary sharing on each device. Windows shows this control after connecting. Disabling sharing keeps diary text and ratings local on subsequent updates. It does not erase previously shared text. Keep independent backups because deletions also sync.
+
+Session files and encrypted attachment sync are available **between Macs only**. Windows 0.1.0 supports record sync. See the [platform comparison](FEATURES.md) for document transfer and reporting options.
+
+## Build on macOS
+
+Install Xcode or the Xcode Command Line Tools with Swift 5.9 or newer. Run `xcode-select --install` if needed.
 
 ```bash
 git clone https://github.com/rakonsake/timecraft.git
@@ -28,31 +43,15 @@ bash build.sh
 open build/app.noindex/TimeCraft.app
 ```
 
-The build script creates a locally signed app. To install it, quit TimeCraft and copy the app into Applications. Enable **Open at Login** only from the installed copy.
+The script creates a locally signed app. To install it, quit TimeCraft and copy the app into Applications. Enable **Open at Login** only from the installed copy. A development build uses your usual data folder by default. Back up before trying another version.
 
-**Already using TimeCraft?** A build opened this way shares your usual data folder. Back up your data before trying another version. For development, follow the [testing instructions](CONTRIBUTING.md).
+## Data and development
 
-## Where your data goes
-
-TimeCraft stores your records in `~/Library/Application Support/TimeCraft/data.json`. The adjacent `Attachments/` folder holds document copies by session. Keep both the JSON snapshot and its matching `.files` folder when moving a backup.
-
-| Goal | Option | What to check |
+| Platform | Local database | Source |
 | --- | --- | --- |
-| Work on one Mac | Leave sync off | Keep a separate backup of records and files. |
-| Move to another Mac | Export Encrypted in Settings → Data | Keep the vault passphrase separately. The payload limit is 128 MiB. |
-| Use multiple Macs | Choose a shared folder in Settings → Sync | Record logs contain readable work notes. Check diary sharing on each Mac before connecting. |
-| Share session documents between Macs | Enable encrypted attachment sync separately | Wait for the first Mac's key file before joining. Earlier encrypted versions remain in the folder. |
+| Windows | `%LOCALAPPDATA%\TimeCraft\data.json` | [WinUI app](windows/TimeCraft.Windows) · [Core](windows/TimeCraft.Core) |
+| macOS | `~/Library/Application Support/TimeCraft/data.json` | [Swift app](Sources/TimeCraft) |
 
-**Attachment encryption covers document contents and filenames.** TimeCraft does not encrypt the record logs, local backups, or plain folder exports. Restrict access to those locations. Sync can propagate deletions, so keep independent backups.
+Keep each database local. Share the [sync folder](SYNC_FORMAT.md) instead of copying a live database between devices. Use the [contributor guide](CONTRIBUTING.md) to build and test both implementations.
 
-See the [user guide](USER-GUIDE.md) for recovery, conflict handling, export options, and keyboard shortcuts.
-
-## Development
-
-The app is a Swift Package Manager executable with no external package dependencies. Start in [TimeCraftApp.swift](Sources/TimeCraft/TimeCraftApp.swift) for the app lifecycle and [Store.swift](Sources/TimeCraft/Store.swift) for local state. The [contributor guide](CONTRIBUTING.md) covers tests and bug reports.
-
-Read the [version history](CHANGELOG.md) for changes and compatibility notes. Report bugs and suggest features through the [issue forms](https://github.com/rakonsake/timecraft/issues/new/choose). For security or privacy concerns, follow the [security policy](SECURITY.md).
-
-## License
-
-TimeCraft is available under the [MIT License](LICENSE).
+[Report a bug or request a feature](https://github.com/rakonsake/timecraft/issues/new/choose) · [Report a security issue privately](SECURITY.md)
