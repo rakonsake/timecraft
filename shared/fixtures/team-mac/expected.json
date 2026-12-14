@@ -1,0 +1,83 @@
+{
+  "assigns" : {
+    "558eefd0-8efb-4aea-ade2-f46705b31f3d_02798411-61dd-484e-be71-939ae5cf9975" : {
+      "access" : "contributor",
+      "role" : "ecc308b9-8e27-4e9b-b40a-0f420f5a78e7"
+    }
+  },
+  "bad" : 2,
+  "devices" : {
+    "0dd80051-611d-4790-b5d9-93a142d85fc8" : {
+      "member" : "4264f986-01b0-4532-a46c-6330f29a73af",
+      "revoked" : false
+    },
+    "3bbef3dc-a0fa-4644-b805-51c2e48f290e" : {
+      "member" : "02798411-61dd-484e-be71-939ae5cf9975",
+      "revoked" : false
+    },
+    "979c1fc3-68c5-45be-89d5-6ab2132d6bc2" : {
+      "member" : "d061e6d3-3b2a-4a8a-a8d8-1fdf37cb0f6e",
+      "revoked" : false
+    },
+    "33147fd4-a5ed-4564-a3b0-b4c1fd7c3112" : {
+      "member" : "02798411-61dd-484e-be71-939ae5cf9975",
+      "revoked" : false
+    },
+    "30871704-70c3-4d1f-a590-179c72aab3b0" : {
+      "member" : "fb0aa43c-b232-4cd5-a752-9bfa8c30cd7a",
+      "revoked" : false
+    }
+  },
+  "entries" : {
+    "1bdd6fe0-5ac9-4ee4-9eeb-485c704298c4@02798411-61dd-484e-be71-939ae5cf9975" : {
+      "end" : "1970-01-01T01:16:40Z",
+      "note" : "draft",
+      "role" : "ecc308b9-8e27-4e9b-b40a-0f420f5a78e7",
+      "start" : "1970-01-01T00:16:40Z"
+    },
+    "914aef6d-7a8c-46ba-9d15-2081b3b54e46@4264f986-01b0-4532-a46c-6330f29a73af" : {
+      "end" : "1970-01-01T00:43:20Z",
+      "note" : "",
+      "role" : null,
+      "start" : "1970-01-01T00:33:20Z"
+    }
+  },
+  "members" : {
+    "4264f986-01b0-4532-a46c-6330f29a73af" : {
+      "level" : "owner",
+      "name" : "Owner",
+      "removed" : false
+    },
+    "02798411-61dd-484e-be71-939ae5cf9975" : {
+      "level" : "member",
+      "name" : "Nok",
+      "removed" : false
+    },
+    "d061e6d3-3b2a-4a8a-a8d8-1fdf37cb0f6e" : {
+      "level" : "viewer",
+      "name" : "Mint",
+      "removed" : false
+    },
+    "fb0aa43c-b232-4cd5-a752-9bfa8c30cd7a" : {
+      "level" : "admin",
+      "name" : "Art",
+      "removed" : false
+    }
+  },
+  "projects" : {
+    "8a2f6c79-15c1-428e-a9b4-b7019a293ab5" : "Logo",
+    "558eefd0-8efb-4aea-ade2-f46705b31f3d" : "Website"
+  },
+  "rejected" : 5,
+  "settings" : {
+    "lockDays" : 0,
+    "membersSeeAll" : true,
+    "name" : "Studio",
+    "notesVisible" : true
+  },
+  "tasks" : {
+    "2e1e91b8-2e84-49f5-93f4-ac072fcd54ac" : "Wireframes",
+    "91e29040-fe54-421a-b67c-fadf5657190c" : "Icons"
+  },
+  "team" : "9ae6a821-c5d5-43ba-9089-1a7aa6e98edb"
+}

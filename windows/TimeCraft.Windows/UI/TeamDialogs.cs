@@ -266,7 +266,7 @@ internal static class TeamDialogs
             if (existing is null && name.Text.Trim().Length == 0) continue;
             break;
         }
-        if (existing is not null) { await Run(space, () => space.Approve(r, null, [])); return; }
+        if (existing is not null) { await Run(space, () => space.Approve(r, null, Array.Empty<TeamAssign>())); return; }
         var m = new TeamMember { Id = Guid.NewGuid(), Name = name.Text.Trim(), ColorHex = color, Level = level, ShareLive = true };
         var assigns = level == TeamLevel.Admin ? [] : picks.Where(x => x.Value is not null)
             .Select(x => new TeamAssign { ProjectId = x.Key, MemberId = m.Id, Access = x.Value!.Value, RoleId = roles.GetValueOrDefault(x.Key) }).ToList();

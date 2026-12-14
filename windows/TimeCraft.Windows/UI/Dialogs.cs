@@ -76,7 +76,7 @@ internal static class Dialogs
         {
             var tid = task.SelectedIndex >= 0 ? choices[task.SelectedIndex].Id : e.TaskId;
             var team = Tr.TeamOfTask(tid);
-            var roles = team is { } t ? App.Teams.Roles(t) : [];
+            var roles = team is { } t ? App.Teams.Roles(t) : Array.Empty<TeamRole>();
             if (team is null || roles.Count == 0) { roleHost.Content = null; return; }
             var items = new List<(Guid?, string)> { (null, "No role") };
             items.AddRange(roles.Select(r => ((Guid?)r.Id, r.Name)));

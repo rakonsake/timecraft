@@ -72,7 +72,7 @@ public sealed class TeamPage(Guid teamId) : PageBase
                 ActionButton = Ui.Button("Review…", () => _ = TeamDialogs.People(space)),
             });
         }
-        foreach (var problem in space.Problems().Concat(space.LastError is { } e ? [e] : []))
+        foreach (var problem in space.Problems().Concat(space.LastError is { } e ? new[] { e } : Array.Empty<string>()))
             page.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = problem });
 
         page.Children.Add(Ui.Row(
