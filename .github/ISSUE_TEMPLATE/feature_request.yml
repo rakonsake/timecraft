@@ -6,6 +6,16 @@ body:
   - type: markdown
     attributes:
       value: Please search existing issues first. Use fictional examples and keep personal data out of public posts.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Which platform would benefit?
+      options:
+        - Both Windows and macOS
+        - Windows
+        - macOS
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:

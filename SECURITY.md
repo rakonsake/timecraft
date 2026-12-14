@@ -6,7 +6,7 @@ Use [GitHub private vulnerability reporting](https://github.com/rakonsake/timecr
 
 Keep sensitive details out of public issues, discussions, and pull requests. In the private report, include what you can safely share.
 
-- TimeCraft version or commit, macOS version, and installation method
+- TimeCraft version or commit, Windows or macOS version, and installation method
 - Affected feature, relevant settings, and whether sync was enabled
 - Steps to reproduce with fictional records and disposable files
 - Expected behavior, observed behavior, and possible impact
@@ -19,6 +19,6 @@ Please identify the exact affected version, even if you use an older build. The 
 
 ## Protect your data
 
-TimeCraft encrypts attachment contents and filenames before attachment sync. Record sync logs, local data, backup snapshots, and plain folder exports can contain readable information. Restrict access to those locations. Review diary sharing on each Mac before connecting and keep a separate backup. See the [user guide](USER-GUIDE.md) for details.
+The macOS app encrypts attachment contents and filenames before attachment sync. Record sync logs, local data, backup snapshots, and plain folder exports can contain readable information. Restrict access to those locations. Review diary sharing on each device before connecting and keep a separate backup. See the [user guide](USER-GUIDE.md) for details.
 
 For ordinary bugs involving fictional data only, use the [public issue forms](https://github.com/rakonsake/timecraft/issues/new/choose).
