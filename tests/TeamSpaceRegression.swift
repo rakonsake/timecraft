@@ -115,7 +115,8 @@ enum TeamSpaceRegression {
             precondition(!folderState(space).state.entries.values.contains { $0.isRunning }, "the team timer must stop")
             precondition(folderState(space).dels == 0)
             precondition(store.project(p.id) == nil && !teams.spaces.contains { $0.id == space.id })
-            let kept = store.data.entries.first { $0.note == "before" && $0.start == e.start && $0.memberID == nil }!
+            // The team folder keeps whole seconds, so match the start to the second.
+            let kept = store.data.entries.first { $0.note == "before" && abs($0.start.timeIntervalSince(e.start)) < 1 && $0.memberID == nil }!
             precondition(abs(store.amount(kept) - 600) < 0.01, "an hour at the Designer rate is still worth 600")
         }
         print("PASS team: leaving stops and sends a running timer; kept hours keep their rate")
