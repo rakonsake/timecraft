@@ -90,6 +90,26 @@ Focus insights (in Focus for the last 30 days, and in Review for the chosen peri
 - If the app reports that it is waiting, check that your cloud service has finished downloading. Keep local copies and retry. See the [sync format](SYNC_FORMAT.md) for older revisions with missing history.
 - **Forget Passphrase on This Mac** stops attachment sync locally. **Stop Syncing** disconnects that Mac from the shared folder. Neither action erases cloud history.
 
+## Teams
+
+A team shares one folder in OneDrive, Dropbox, Google Drive or iCloud Drive. Everyone logs time with TimeCraft on Mac or Windows, and each project is either personal or belongs to a team.
+
+1. **Create:** Settings › Teams › Create a Team. Pick a folder in your cloud drive; TimeCraft creates "TimeCraft Team" inside it. Share that folder with your team, with permission to edit. Copy Invitation gives you a message to send.
+2. **Join:** once the shared folder has downloaded, choose Settings › Teams › Join a Team and pick it. Check the team code with the person who invited you. TimeCraft then shows this device's code.
+3. **Approve:** an owner or admin opens the team in the sidebar and chooses Review. They ask the person to read their device code, tick "The code matches", and choose the person's access and role on each project. To add another device of your own, join from it with "I am …" and approve it from a device you already use.
+4. **Projects:** a new project can belong to a team (Belongs to). An existing personal project can be moved with Move to a Team. People on This Project sets who is a manager, contributor or viewer, and their role.
+5. **Log time** as usual. On a team task, the running timer shows the team and your role.
+
+The dashboard shows time by person, role or project, who is working now, and a people × projects table, and can export CSV. Contributors see everyone's time on their projects unless an admin turns that off; viewers only look. Notes can be hidden from the team in Team Settings. Your diary and ratings never leave your device.
+
+Anyone with access to the shared folder can read its files: the settings change what TimeCraft shows, not who can read. Each device signs what it writes, so TimeCraft refuses changes made by someone without permission, and edits to the files themselves, and lists them under Settings › Teams.
+
+**Work done together:** for a meeting, an off-site event or a trip to a government office, choose Log Shared Work… on the team dashboard. Pick the task and the time, then either Everyone on This Project or the people who took part. Each person's TimeCraft adds the time to their own entries and tells them who logged it. Anyone can delete theirs; it does not come back. Managers can untick Include Me to log time for others only; everyone else is always included. Time older than the team's lock cannot be logged.
+
+**Tasks:** managers add and change a project's tasks. An admin can let contributors add tasks too (Team Settings › Contributors can add tasks to their projects); changing and deleting them stays with managers.
+
+Leave Team stops syncing on this device. Choose Leave and Keep My Hours to keep a personal copy of what you logged.
+
 ## Keyboard
 
 Command-1 to Command-7 switch sections. Shift-Command-T starts or stops the last task, Shift-Command-F starts or pauses focus, Command-period stops all timers, Control-Option-Command-T is the global start/stop hotkey.

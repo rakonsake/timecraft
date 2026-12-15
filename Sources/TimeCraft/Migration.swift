@@ -95,7 +95,7 @@ struct Transfer: Codable {
                     created.append(dest)
                 }
             }
-            try Store.encoder.encode(merged).write(to: store.fileURL, options: .atomic)
+            try Store.encoder.encode(Store.personal(merged)).write(to: store.fileURL, options: .atomic)
             store.data = merged
         } catch {
             for file in created { try? FileManager.default.removeItem(at: file) }
@@ -139,7 +139,7 @@ struct MigrationControls: View {
                 message = "Import complete."
             } else {
                 guard confirm("Export without a password?", "Anyone with this folder can read your diary and files.", button: "Export Folder") else { return }
-                let folder = try Transfer.export(store.data, from: store.folderURL, to: url)
+                let folder = try Transfer.export(Store.personal(store.data), from: store.folderURL, to: url)
                 NSWorkspace.shared.activateFileViewerSelecting([folder])
                 message = "Exported " + folder.lastPathComponent
             }

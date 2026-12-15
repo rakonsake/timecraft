@@ -47,6 +47,12 @@ enum ChartData {
             return ChartSlice(id: c?.id.uuidString ?? "none", name: c?.name ?? "No client", color: color, seconds: 0)
         case .project, .day:
             return ChartSlice(id: p?.id.uuidString ?? "none", name: p?.name ?? "—", color: projectColor, seconds: 0)
+        case .role:
+            let r = store.roleSlice(for: e)
+            return ChartSlice(id: r.id, name: r.name, color: r.color, seconds: 0)
+        case .source:
+            let r = store.sourceSlice(for: e)
+            return ChartSlice(id: r.id, name: r.name, color: r.color, seconds: 0)
         case .task:
             // Tasks share their project's colour, in lighter shades so they stay apart.
             let siblings = p.map { store.tasks(for: $0.id) } ?? []

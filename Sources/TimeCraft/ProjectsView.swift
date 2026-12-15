@@ -164,26 +164,34 @@ struct ProjectsView: View {
                         onEdit: { editing = .task(t) },
                         onAddEntry: { editing = .entry(TimeEntry.manual(taskID: t.id)) })
             }
-            Button {
-                editing = .task(TaskItem(projectID: p.id, name: ""))
-            } label: {
-                Label("Add Task", systemImage: "plus").readingFont(-1)
+            if TeamManager.canAddTasks(project: p) {
+                Button {
+                    editing = .task(TaskItem(projectID: p.id, name: ""))
+                } label: {
+                    Label("Add Task", systemImage: "plus").readingFont(-1)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
         } label: {
             ProjectRow(project: p)
                 .contextMenu {
+                    // Team projects: the team's permissions decide; changes made anyway would be undone at the next sync.
+                    let canChange = TeamManager.canChange(project: p)
                     Button("Add Task…") { editing = .task(TaskItem(projectID: p.id, name: "")) }
+                        .disabled(!TeamManager.canAddTasks(project: p))
                     Button("Edit Project…") { editing = .project(p) }
+                        .disabled(!canChange)
                     Divider()
                     Button("Archive Project") { store.setArchived(p.id, true) }
+                        .disabled(!canChange)
                     Button("Delete Project…") {
                         let n = store.entryCount(projectID: p.id)
                         if confirm("Delete project “\(p.name)”?", "All its tasks and \(n) time entries will be deleted. This cannot be undone.") {
                             store.deleteProject(p.id)
                         }
                     }
+                    .disabled(!canChange)
                 }
         }
     }

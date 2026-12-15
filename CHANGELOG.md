@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0 (Windows 0.2.0)
+Team time tracking: a team shares a folder in a cloud drive, and everyone logs time to it with TimeCraft on Mac or Windows.
+
+- Teams: create a team in a shared folder, or join one. A new device is approved after checking its code. Owner and Admin work team-wide. Manager, Contributor and Viewer are set per project. Roles (Designer, Developer…) can have their own hourly rate.
+- Every device signs what it writes, so changes nobody approved are refused and reported. The folder format is in TEAM_FORMAT.md.
+- Each project is personal or belongs to a team. An admin can move a personal project into a team; a backup is made first.
+- Team dashboard: time by person, role or project for today, this week or this month, who is working now, people × projects, and CSV export. A badge shows join requests.
+- Timers on team tasks record your role, and you can change it in the running timer or the entry editor. Reports group by role or by source, and the entry lists filter by source (personal or a team).
+- Your personal data and personal sync are unchanged: team records are never written to data.json or the personal sync folder. Diary text and ratings never go to the team. Leaving a team can keep a personal copy of your hours.
+- Shared work: log a meeting, an off-site event or an errand once, for everyone on the project or the people you choose. Each person's TimeCraft adds it to their own time; anyone can delete theirs and it does not come back.
+- Team setting: contributors can add tasks to their projects (off by default). Changing and deleting tasks stays with managers.
+- Windows GUI test (W19–W25): an attendee who syncs after a lock was turned on still gets shared work accepted before it; the "rebuilt" notice stays until dismissed; Windows retries a file replace that another program briefly blocks ("Access to the path is denied").
+- Safety (ChatGPT's third review): turning a lock on later keeps time already accepted (the lock in force when a line was signed decides); the local team copy carries its checksum inside the same file, written in one atomic step (so an interrupted save keeps the last complete copy), so deleting your last entry offline is sent after a restart instead of being undone. TEAM_FORMAT.md now explains the member-clock limit.
+- Safety (ChatGPT's second review): a team copy that decodes but is empty (such as `{}`) is rebuilt like a damaged one, and a sync that would delete every team record is held; taking access away (or turning off "contributors can add tasks") keeps earlier tasks and time; leaving again after a failed try still stops the team timer; shared work older than the team's lock is refused up front, and success is reported only when the team has it. Managers can log shared work for others without including themselves.
+- Safety (from ChatGPT's review): a damaged or missing local team copy is rebuilt from the folder without sending deletions; edits that could not be written are kept and sent later; a failed move into a team keeps the project personal; leaving a team stops and sends a running timer first, and kept hours keep their role's rate; team totals count an entry across midnight once.
+- Windows: the same team features, with the team key protected by Windows (DPAPI).
+
 ## 0.9.12 (2026-12-13)
 From the independent review of 0.9.11.
 

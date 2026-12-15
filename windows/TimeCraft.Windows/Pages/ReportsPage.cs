@@ -21,7 +21,7 @@ public sealed class ReportsPage : PageBase
     {
         var f = new EntryFilter { Range = new RangeSelection { Preset = RangePreset.ThisMonth } };
         filter = new FilterBar(f, () => { if (!refreshing) Refresh(); });
-        var groupBox = Ui.Combo(Enum.GetValues<ReportGrouping>().Select(g => (g, "By " + g.ToString().ToLowerInvariant())), grouping, v => { grouping = v; Refresh(); }, 150);
+        var groupBox = Ui.Combo(Reports.Available(Tr).Select(g => (g, "By " + g.ToString().ToLowerInvariant())), grouping, v => { grouping = v; Refresh(); }, 150);
         var options = Ui.Row(groupBox,
             Ui.Check("Non-billable tasks", true, v => { f.IncludeNonBillable = v; Refresh(); }),
             Ui.Button("Entries CSV…", () => _ = Export(json: false), ""),

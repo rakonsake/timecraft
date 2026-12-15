@@ -293,6 +293,7 @@ public sealed class RecordSync
             foreach (var r in Records(data, state.ShareDiary))
                 if (!state.Stamps.TryGetValue(r.Key, out var s) || s.H != Hash(r.Json)) unsent.Add(r.Key);
         var overridden = new HashSet<string>();
+        var teamIds = TeamSlices.TeamRecordIds(data);
 
         foreach (var name in names.OrderBy(n => n, StringComparer.Ordinal))
         {
@@ -311,6 +312,7 @@ public sealed class RecordSync
                 }
                 var (kind, id, d, t, del, recObj) = (line.Kind!, line.Id!, line.Device!, line.T, line.Del, line.Rec);
                 var key = kind + ":" + id;
+                if (teamIds.Contains(id.ToLowerInvariant())) continue; // a team record is never changed by personal sync
                 var incoming = new Stamp { T = t, D = d, Del = del };
                 if (state.Stamps.TryGetValue(key, out var cur) && !incoming.IsNewerThan(cur)) continue;
                 if (del)
@@ -397,13 +399,16 @@ public sealed class RecordSync
         public string Key => Kind + ":" + Id;
     }
 
-    public static IEnumerable<SyncRecord> Records(AppData d, bool shareDiary)
+    public static IEnumerable<SyncRecord> Records(AppData all, bool shareDiary)
     {
+        // Team records travel through the team folder, never through personal sync.
+        var d = TeamSlices.Personal(all);
+        var teamTasks = TeamSlices.AllTeams(all).Tasks.Select(t => t.Id).ToHashSet();
         foreach (var c in d.Clients) yield return new("client", GuidText.Lower(c.Id), TcJson.Canonical(c));
         foreach (var p in d.Projects) yield return new("project", GuidText.Lower(p.Id), TcJson.Canonical(p));
         foreach (var t in d.Tasks) yield return new("task", GuidText.Lower(t.Id), TcJson.Canonical(t));
         foreach (var e in d.Entries) yield return new("entry", GuidText.Lower(e.Id), EntryJson(e, shareDiary));
-        foreach (var f in d.FocusIntervals) yield return new("focus", GuidText.Lower(f.Id), TcJson.Canonical(f));
+        foreach (var f in d.FocusIntervals.Where(f => f.TaskId is not { } t || !teamTasks.Contains(t))) yield return new("focus", GuidText.Lower(f.Id), TcJson.Canonical(f));
     }
 
     public static string EntryJson(TimeEntry e, bool shareDiary)

@@ -35,6 +35,10 @@ jobs:
       - name: Verify local app signature
         run: codesign --verify --deep --strict build/app.noindex/TimeCraft.app
       - name: Run regression checks
-        run: bash tests/regression.sh
+        run: TEAM_FIXTURE_OUT="$RUNNER_TEMP/team-mac" bash tests/regression.sh
+      - name: Publish the Mac team fixture (for shared/fixtures/team-mac)
+        run: |
+          cat "$RUNNER_TEMP/team-mac/expected.json" | head -c 400
+          echo "::notice title=team-mac fixture (tar.gz, base64)::$(tar czf - -C "$RUNNER_TEMP/team-mac" . | base64 | tr -d '\n')"
       - name: Test sync with temporary app instances
         run: bash tests/sync_test.sh

@@ -24,6 +24,8 @@ public sealed class Client : Record
 {
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("notes")] public string Notes { get; set; } = "";
+    /// <summary>Set when the client belongs to a team. Never stored in data.json.</summary>
+    [JsonPropertyName("teamID")] public Guid? TeamId { get; set; }
 }
 
 public sealed class Project : Record
@@ -41,6 +43,8 @@ public sealed class Project : Record
     [JsonPropertyName("notes")] public string Notes { get; set; } = "";
     [JsonPropertyName("archived")] public bool Archived { get; set; }
     [JsonPropertyName("createdAt")] public DateTimeOffset CreatedAt { get; set; } = Clock.NowWholeSeconds();
+    /// <summary>Set when the project belongs to a team (see TEAM_FORMAT.md). Never stored in data.json.</summary>
+    [JsonPropertyName("teamID")] public Guid? TeamId { get; set; }
 }
 
 public sealed class TaskItem : Record
@@ -74,6 +78,9 @@ public sealed class TimeEntry : Record
     [JsonPropertyName("diary")] public string Diary { get; set; } = "";
     [JsonPropertyName("rating")] public int? Rating { get; set; }
     [JsonPropertyName("tags")] public List<string> Tags { get; set; } = [];
+    /// <summary>Team entries only: who logged the time, and in which role.</summary>
+    [JsonPropertyName("memberID")] public Guid? MemberId { get; set; }
+    [JsonPropertyName("roleID")] public Guid? RoleId { get; set; }
 
     [JsonIgnore] public bool IsRunning => End is null;
 }

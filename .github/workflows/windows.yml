@@ -94,7 +94,7 @@ jobs:
       - name: Package ZIP
         shell: pwsh
         run: |
-          $version = "0.1.0"
+          $version = "0.2.0"
           Copy-Item docs/WINDOWS_README.txt (Join-Path $env:RUNNER_TEMP "TimeCraft/README.txt")
           Compress-Archive -Path (Join-Path $env:RUNNER_TEMP "TimeCraft") -DestinationPath "TimeCraft-Windows-$version-x64.zip"
           (Get-FileHash "TimeCraft-Windows-$version-x64.zip" -Algorithm SHA256).Hash | Tee-Object "TimeCraft-Windows-$version-x64.zip.sha256"

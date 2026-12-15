@@ -71,6 +71,7 @@ public sealed class MainWindow : Window
         app.DataChanged += () => { current?.Refresh(); UpdateRunning(); };
         app.Ticked += () => { current?.Tick(); UpdateRunningTimes(); UpdateTray(); };
         app.AppearanceChanged += ApplyAppearance;
+        app.TeamsChanged += RefreshTeamNav;
         app.Notify += (title, body) => native.Notify(title, body);
         app.DiaryRequested += e => _ = Dialogs.Diary(e);
         app.IdleReturned += since => _ = Dialogs.IdleReturn(since);
@@ -101,6 +102,7 @@ public sealed class MainWindow : Window
     public void Start(bool showWindow)
     {
         nav.SelectedItem = nav.MenuItems[0];
+        RefreshTeamNav();
         UpdateRunning();
         UpdateTray();
         if (!native.SetHotkey(app.Tracker.Settings.HotkeyEnabled))
@@ -129,7 +131,7 @@ public sealed class MainWindow : Window
     {
         if (!pages.TryGetValue(tag, out var page))
         {
-            page = tag switch
+            page = tag.StartsWith("team:", StringComparison.Ordinal) && Guid.TryParse(tag[5..], out var team) ? new TeamPage(team) : tag switch
             {
                 "entries" => new EntriesPage(),
                 "reports" => new ReportsPage(),
@@ -149,6 +151,31 @@ public sealed class MainWindow : Window
     {
         var item = nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == tag);
         if (item is not null) nav.SelectedItem = item;
+    }
+
+    /// <summary>One sidebar item per team, with a badge for open join requests.</summary>
+    public void RefreshTeamNav()
+    {
+        foreach (var old in nav.MenuItems.OfType<NavigationViewItemBase>().Where(i => i.Tag is string t && t.StartsWith("team", StringComparison.Ordinal)).ToList())
+            nav.MenuItems.Remove(old);
+        var spaces = app.Teams.Spaces;
+        if (spaces.Count == 0) return;
+        nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Teams", Tag = "team-header" });
+        foreach (var s in spaces)
+        {
+            var tag = "team:" + GuidText.Lower(s.Id);
+            var item = new NavigationViewItem { Content = s.Name, Tag = tag, Icon = new FontIcon { Glyph = "\uE716" } };
+            var requests = s.IsAdmin ? s.OpenRequests.Count() : 0;
+            if (requests > 0) item.InfoBadge = new InfoBadge { Value = requests };
+            else if (s.Me is null) item.InfoBadge = new InfoBadge();
+            nav.MenuItems.Add(item);
+            if (current is TeamPage tp && tp.TeamId == s.Id) nav.SelectedItem = item;
+        }
+        foreach (var gone in pages.Where(p => p.Value is TeamPage tp && app.Teams.Space(tp.TeamId) is null).Select(p => p.Key).ToList())
+        {
+            if (pages[gone] == current) Navigate("projects");
+            pages.Remove(gone);
+        }
     }
 
     public void ShowBanner(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)

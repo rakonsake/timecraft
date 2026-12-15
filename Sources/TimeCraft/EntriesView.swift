@@ -80,7 +80,9 @@ struct EntryFilter {
     var query = ""
     /// The Diary searches diary text too; other lists do not.
     var searchDiary = false
-    var isNarrowed: Bool { clientID != nil || projectID != nil || taskID != nil || tag != nil || !query.isEmpty || billing != .all || !includeNonBillable }
+    /// Personal, one team, or everything (shown only when this Mac is in a team).
+    var source: SourceFilter = .all
+    var isNarrowed: Bool { source != .all || clientID != nil || projectID != nil || taskID != nil || tag != nil || !query.isEmpty || billing != .all || !includeNonBillable }
 }
 
 extension Store {
@@ -92,6 +94,7 @@ extension Store {
                 guard e.start < range.end, e.start >= range.start || (includeOverlaps && (e.end ?? Date()) > range.start) else { return false }
             }
             guard let t = task(e.taskID) else { return false }
+            if f.source != .all && !matches(e, source: f.source) { return false }
             if let pid = f.projectID, t.projectID != pid { return false }
             if let cid = f.clientID, project(t.projectID)?.clientID != cid { return false }
             if !f.includeNonBillable && !t.billable { return false }
@@ -129,6 +132,16 @@ struct FilterBar: View {
                 Text("–")
                 DatePicker("To", selection: $filter.range.customEnd, displayedComponents: .date)
                     .labelsHidden()
+            }
+            if !TeamManager.shared.spaces.isEmpty {
+                Picker("Source", selection: $filter.source) {
+                    Text("All Sources").tag(SourceFilter.all)
+                    Text("Personal").tag(SourceFilter.personal)
+                    ForEach(TeamManager.shared.spaces) { s in Text(s.name).tag(SourceFilter.team(s.id)) }
+                }
+                .labelsHidden()
+                .frame(minWidth: 90, maxWidth: 150)
+                .help("Source")
             }
             Picker("Client", selection: $filter.clientID) {
                 Text("All Clients").tag(UUID?.none)

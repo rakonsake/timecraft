@@ -27,15 +27,34 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// A sidebar row: one of the fixed sections, or a team.
+enum NavTarget: Hashable {
+    case item(SidebarItem)
+    case team(UUID)
+}
+
 struct MainView: View {
     @EnvironmentObject var store: Store
-    @State private var selection: SidebarItem? = .projects
+    @ObservedObject private var teams = TeamManager.shared
+    @State private var nav: NavTarget? = .item(.projects)
+
+    private var selection: SidebarItem? {
+        get { if case .item(let i) = nav { return i } else { return nil } }
+        nonmutating set { nav = newValue.map { .item($0) } }
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selection) {
+            List(selection: $nav) {
                 ForEach(SidebarItem.allCases.filter { $0 != .focus || store.data.settings.focus.enabled }) { item in
-                    Label(item.title, systemImage: item.icon).tag(item)
+                    Label(item.title, systemImage: item.icon).tag(NavTarget.item(item))
+                }
+                if !teams.spaces.isEmpty {
+                    Section("Teams") {
+                        ForEach(teams.spaces) { space in
+                            TeamSidebarRow(space: space).tag(NavTarget.team(space.id))
+                        }
+                    }
                 }
             }
             .onChange(of: store.data.settings.focus.enabled) { _, enabled in
@@ -66,6 +85,9 @@ struct MainView: View {
                     .background(Color.orange.opacity(0.12))
                 }
                 Group {
+                    if case .team(let id) = nav, let space = teams.space(id) {
+                        TeamDashboardView(space: space)
+                    } else {
                     switch selection ?? .projects {
                     case .projects: ProjectsView()
                     case .focus: if store.data.settings.focus.enabled { FocusView() } else { ProjectsView() }
@@ -74,6 +96,7 @@ struct MainView: View {
                     case .reports: ReportsView()
                     case .review: ReviewView()
                     case .archive: ArchiveView()
+                    }
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
@@ -133,6 +156,20 @@ struct RunningTimersBar: View {
             }
             .padding(10)
             .background(Color.accentColor.opacity(0.08))
+        }
+    }
+}
+
+private struct TeamSidebarRow: View {
+    @ObservedObject var space: TeamSpace
+    var body: some View {
+        HStack {
+            Label(space.name, systemImage: "person.2")
+            if space.isAdmin && !space.openRequests.isEmpty {
+                Spacer()
+                Text("\(space.openRequests.count)").readingFont(-2).padding(.horizontal, 6)
+                    .background(Capsule().fill(Color.orange.opacity(0.3)))
+            }
         }
     }
 }

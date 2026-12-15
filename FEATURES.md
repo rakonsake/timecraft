@@ -48,6 +48,16 @@ Task tags carry over to sessions. Add session tags for details that apply only t
 | `client:studio is:unbilled` | Unbilled work for matching clients |
 | `has:diary rating:4` | Entries with diary text and a rating of at least four |
 
+## Work as a team
+
+- Share a team folder in your cloud drive. Each project is personal or belongs to a team.
+- See who worked on what, in which role, and for how long: by person, role or project, with who is working now and CSV export.
+- Owner and Admin roles for the team. Manager, Contributor and Viewer for each project. Roles can carry their own hourly rate.
+- Devices are approved by checking a code, and every change is signed. Changes from people without permission are refused.
+- Reports group by role or by source, and lists filter by source (personal or a team).
+- Log shared work (a meeting, an event, an errand) once for everyone on a project or the people chosen; it becomes each person's own entry.
+- Optional: contributors can add tasks to their projects.
+
 ## Decide what to share
 
 Session files and PDF reviews are Mac features. Work notes and diary settings apply on both platforms.
@@ -55,7 +65,8 @@ Session files and PDF reviews are Mac features. Work notes and diary settings ap
 | Information | How TimeCraft handles it |
 | --- | --- |
 | Work notes | Included in entry CSV and JSON exports and in record sync |
-| Diary text and ratings | Excluded from entry CSV and JSON reports. Check diary sharing separately on each Mac. |
+| Diary text and ratings | Excluded from entry CSV and JSON reports and never sent to a team. Check diary sharing separately on each Mac. |
+| Team entries | Times, roles and notes go to the team folder. Admins can hide notes from the team. |
 | Session files | Attached as copies. Editing the original does not change the attached document. |
 | Weekly or monthly reviews | Export a PDF with project, day, tag, and Focus summaries. Diary text is optional. |
 

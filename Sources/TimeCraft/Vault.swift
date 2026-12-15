@@ -119,7 +119,7 @@ struct VaultPanel: View {
             let panel = NSSavePanel()
             panel.nameFieldStringValue = "TimeCraft.tcvault"
             guard panel.runModal() == .OK, let url = panel.url else { return }
-            try Vault.seal(store.data, root: store.folderURL, password: password).write(to: url, options: .atomic)
+            try Vault.seal(Store.personal(store.data), root: store.folderURL, password: password).write(to: url, options: .atomic)
         }
         dismiss()
     }

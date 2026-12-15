@@ -67,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Store.shared.onEntryFinished = { id in DiaryPrompter.shared.maybePrompt(entryID: id) }
         Store.shared.applyHotkeySetting()
         SyncEngine.shared.start()
+        TeamManager.shared.start()
         AppActivity.watch()
         DistractionGuard.shared.start()
         AttachmentSync.shared.start()

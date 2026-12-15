@@ -134,7 +134,10 @@ final class SyncEngine: ObservableObject {
 
     /// Called once at launch: hooks into saving, syncs, then checks for changes every 15 seconds and on activation.
     func start() {
-        Store.shared.onSaved = { [weak self] in self?.pushLocalChanges() }
+        Store.shared.onSaved = { [weak self] in
+            self?.pushLocalChanges()
+            TeamManager.shared.localChanged()
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.syncNow()
         }
@@ -306,6 +309,7 @@ final class SyncEngine: ObservableObject {
             }
         }
         var overridden = Set<String>()
+        let teamIDs = Store.shared.teamRecordIDs
 
         for name in names where name.hasSuffix(".jsonl") && name != "\(state.deviceID).jsonl" {
             let device = String(name.dropLast(6))
@@ -326,6 +330,9 @@ final class SyncEngine: ObservableObject {
                 devs[device] = info
 
                 let key = "\(kind):\(id)"
+                // A record that now belongs to a team (shared from this person's other Mac, or edited
+                // by an older TimeCraft) is managed by the team folder, never by the personal one.
+                if teamIDs.contains(id.lowercased()) { continue }
                 var incoming = Stamp(t: t, d: d, h: nil, del: del)
                 if let cur = state.stamps[key], !incoming.isNewer(than: cur) { continue }
                 if del {
@@ -351,7 +358,7 @@ final class SyncEngine: ObservableObject {
         devices = devs
         if changed {
             do {
-                let raw = try Store.encoder.encode(data)
+                let raw = try Store.encoder.encode(Store.personal(data))
                 _ = try Store.checkedData(raw)
                 try raw.write(to: Store.shared.fileURL, options: .atomic)
                 Store.shared.data = data
@@ -376,7 +383,10 @@ final class SyncEngine: ObservableObject {
     }
 
     /// The synced collections. Settings and the last-used task stay per device.
-    private static func records(of d: AppData, share: Bool) -> [Record] {
+    private static func records(of all: AppData, share: Bool) -> [Record] {
+        // Team records sync through their team folder only.
+        let d = Store.personal(all)
+        let teamTasks = Set(Store.teamSlices(all).tasks.map(\.id))
         var out: [Record] = []
         func add<T: Encodable & Identifiable>(_ kind: String, _ items: [T]) where T.ID == UUID {
             for item in items {
@@ -393,7 +403,7 @@ final class SyncEngine: ObservableObject {
                 out.append(Record(kind: "entry", id: entry.id.uuidString.lowercased(), json: json))
             }
         }
-        add("focus", d.focusIntervals)
+        add("focus", d.focusIntervals.filter { $0.taskID.map { !teamTasks.contains($0) } ?? true })
         return out
     }
 
@@ -526,7 +536,7 @@ final class SyncEngine: ObservableObject {
         }
     }
 
-    private static func hardwareUUID() -> String {
+    static func hardwareUUID() -> String {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
         defer { IOObjectRelease(service) }
         let value = IORegistryEntryCreateCFProperty(service, "IOPlatformUUID" as CFString, kCFAllocatorDefault, 0)

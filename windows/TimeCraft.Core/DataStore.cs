@@ -37,6 +37,7 @@ public sealed class DataStore
         try
         {
             Data = Decode(File.ReadAllBytes(FilePath));
+            TeamSlices.LoadLocal(Folder, Data);
         }
         catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException or ArgumentException or InvalidOperationException)
         {
@@ -80,9 +81,10 @@ public sealed class DataStore
     public void Save()
     {
         if (LoadFailed) throw new InvalidOperationException("Not saving over an unreadable data file. Restore a backup first.");
-        var bytes = Encode(Data);
+        var bytes = Encode(TeamSlices.Personal(Data)); // team records live in teams/<id>/mine.json, never in data.json
         Decode(bytes); // never write something we cannot read back
         AtomicFile.Write(FilePath, bytes);
+        TeamSlices.SaveLocal(Folder, Data);
     }
 
     public string BackupNow()
@@ -131,6 +133,9 @@ public sealed class DataStore
         if (!LoadFailed) BackupNow();
         LoadFailed = false;
         LoadError = null;
+        var teams = TeamSlices.AllTeams(Data); // a backup holds personal records only; keep the current team records
+        restored = TeamSlices.Personal(restored);
+        TeamSlices.Merge(teams, restored);
         Data = restored;
         Save();
     }
@@ -144,6 +149,22 @@ public static class AtomicFile
         Directory.CreateDirectory(dir);
         var tmp = Path.Combine(dir, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
         File.WriteAllBytes(tmp, bytes);
-        File.Move(tmp, path, overwrite: true);
+        // On Windows the replace fails with "Access denied" while another handle has the target open
+        // (a reader in this app, the search indexer, antivirus, a sync client). That lasts moments: retry.
+        for (var attempt = 0; ; attempt++)
+        {
+            try { File.Move(tmp, path, overwrite: true); return; }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException && attempt < RetryDelaysMs.Length)
+            {
+                Thread.Sleep(RetryDelaysMs[attempt]);
+            }
+            catch
+            {
+                try { File.Delete(tmp); } catch (Exception d) when (d is IOException or UnauthorizedAccessException) { }
+                throw;
+            }
+        }
     }
+
+    static readonly int[] RetryDelaysMs = [20, 50, 100, 200, 400];
 }

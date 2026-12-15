@@ -79,6 +79,10 @@ final class Store: ObservableObject {
                 loadError = !copied ? "Data missing or unreadable. Saving and sync paused. Restore a backup." : "Your data file could not be read. A copy was kept at \(bad.path)."
             }
         }
+        if loadError == nil {
+            // Team records are kept per team (Support/teams/<id>/mine.json) and joined in here.
+            for slice in TeamManager.localSlices() { loaded = Self.merge(slice, into: loaded) }
+        }
         data = loaded
         lastError = loadError
         loadFailed = loadError != nil
@@ -116,8 +120,9 @@ final class Store: ObservableObject {
         saveWork?.cancel()
         saveWork = nil
         do {
-            let raw = try Store.encoder.encode(data)
+            let raw = try Store.encoder.encode(Self.personal(data))
             try raw.write(to: fileURL, options: .atomic)
+            try TeamManager.saveSlices(data)
             onSaved?()
         } catch {
             lastError = "Could not save: \(error.localizedDescription)"
@@ -190,11 +195,77 @@ final class Store: ObservableObject {
         if !loadFailed { try snapshot() }
         try recoverFiles(for: restored, from: url)
         try raw.write(to: fileURL, options: .atomic)
-        data = restored
+        // A backup restores personal records only: team records come from the team folders.
+        var merged = Self.personal(restored)
+        for team in Set(data.projects.compactMap(\.teamID) + data.clients.compactMap(\.teamID)) {
+            merged = Self.merge(Self.teamSlice(data, team: team), into: merged)
+        }
+        data = merged
         lastError = nil
         loadFailed = false
         saveNow()
     }
+
+    // MARK: Personal and team records
+
+    /// What data.json and the personal sync folder hold: everything except team records.
+    /// Focus intervals always stay personal.
+    static func personal(_ d: AppData) -> AppData {
+        var p = d
+        let teamProjects = Set(d.projects.filter { $0.teamID != nil }.map(\.id))
+        let teamTasks = Set(d.tasks.filter { teamProjects.contains($0.projectID) }.map(\.id))
+        p.clients.removeAll { $0.teamID != nil }
+        p.projects.removeAll { $0.teamID != nil }
+        p.tasks.removeAll { teamProjects.contains($0.projectID) }
+        p.entries.removeAll { teamTasks.contains($0.taskID) }
+        return p
+    }
+
+    /// One team's records: its clients and projects, their tasks, and this person's entries on them.
+    static func teamSlice(_ d: AppData, team: UUID) -> AppData {
+        var t = AppData()
+        t.clients = d.clients.filter { $0.teamID == team }
+        t.projects = d.projects.filter { $0.teamID == team }
+        let pids = Set(t.projects.map(\.id))
+        t.tasks = d.tasks.filter { pids.contains($0.projectID) }
+        let tids = Set(t.tasks.map(\.id))
+        t.entries = d.entries.filter { tids.contains($0.taskID) }
+        return t
+    }
+
+    /// Adds records whose ids are not there yet.
+    static func merge(_ slice: AppData, into d: AppData) -> AppData {
+        var out = d
+        func add<T: Identifiable>(_ items: [T], _ list: inout [T]) where T.ID == UUID {
+            let have = Set(list.map(\.id))
+            list += items.filter { !have.contains($0.id) }
+        }
+        add(slice.clients, &out.clients)
+        add(slice.projects, &out.projects)
+        add(slice.tasks, &out.tasks)
+        add(slice.entries, &out.entries)
+        return out
+    }
+
+    /// Ids of every team record in the data (the personal sync must never touch them).
+    var teamRecordIDs: Set<String> {
+        let t = Self.teamSlices(data)
+        return Set((t.clients.map(\.id) + t.projects.map(\.id) + t.tasks.map(\.id) + t.entries.map(\.id)).map { $0.uuidString.lowercased() })
+    }
+
+    static func teamSlices(_ d: AppData) -> AppData {
+        var t = AppData()
+        t.clients = d.clients.filter { $0.teamID != nil }
+        t.projects = d.projects.filter { $0.teamID != nil }
+        let pids = Set(t.projects.map(\.id))
+        t.tasks = d.tasks.filter { pids.contains($0.projectID) }
+        let tids = Set(t.tasks.map(\.id))
+        t.entries = d.entries.filter { tids.contains($0.taskID) }
+        return t
+    }
+
+    func isTeamProject(_ id: UUID?) -> Bool { project(id)?.teamID != nil }
+    func teamID(forTask taskID: UUID) -> UUID? { project(task(taskID)?.projectID)?.teamID }
 
     // MARK: Lookups
 
@@ -275,7 +346,9 @@ final class Store: ObservableObject {
 
     func amount(_ e: TimeEntry, now: Date = Date()) -> Double {
         guard let t = task(e.taskID), t.billable else { return 0 }
-        return duration(e, now: now) / 3600 * rate(for: t)
+        // On a team project, a role with its own hourly rate wins (as in the team's reports).
+        let roleRate = e.roleID == nil ? nil : TeamManager.roleRate(e, team: teamID(forTask: t.id))
+        return duration(e, now: now) / 3600 * (roleRate ?? rate(for: t))
     }
 
     func totalDuration(taskID: UUID) -> TimeInterval {
@@ -332,7 +405,13 @@ final class Store: ObservableObject {
         if !data.settings.allowSimultaneousTimers {
             stopAll(at: date)
         }
-        data.entries.append(TimeEntry(taskID: taskID, start: date, end: nil))
+        var entry = TimeEntry(taskID: taskID, start: date, end: nil)
+        if let team = teamID(forTask: taskID), let space = TeamManager.shared.space(team), let me = space.me,
+           let p = task(taskID)?.projectID {
+            entry.memberID = me
+            entry.roleID = space.state?.assigns[TeamAssign.key(p, me)]?.roleID
+        }
+        data.entries.append(entry)
         data.lastTaskID = taskID
     }
 

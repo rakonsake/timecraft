@@ -91,6 +91,7 @@ public static class DataSchema
             new("id", T.Uuid, Required: true),
             new("name", T.Text, Required: true),
             new("notes", T.Text, Required: true),
+            new("teamID", T.Uuid, Nullable: true),
         ]),
         ("projects", "project",
         [
@@ -108,6 +109,7 @@ public static class DataSchema
             new("notes", T.Text, Required: true),
             new("archived", T.Bool, Required: true),
             new("createdAt", T.Date, Required: true),
+            new("teamID", T.Uuid, Nullable: true),
         ]),
         ("tasks", "task",
         [
@@ -139,6 +141,8 @@ public static class DataSchema
             new("diary", T.Text),
             new("rating", T.Int, Nullable: true),
             new("tags", T.TextList),
+            new("memberID", T.Uuid, Nullable: true),
+            new("roleID", T.Uuid, Nullable: true),
         ]),
         ("focusIntervals", "focus",
         [
