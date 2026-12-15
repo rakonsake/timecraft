@@ -474,7 +474,9 @@ final class TeamSpace: ObservableObject, Identifiable {
         switch r.kind {
         case "entry":
             guard let e = d.entries.first(where: { $0.id.uuidString.lowercased() == r.id }) ?? s.entries[TeamState.entryKey(UUID(uuidString: r.id) ?? UUID(), me)] else { return del }
-            return s.access(me, project: s.project(ofTask: e.taskID))?.canLog == true
+            // A task added in this same sync is not in the team's copy yet: look in this Mac's data too.
+            let pid = s.project(ofTask: e.taskID) ?? d.tasks.first { $0.id == e.taskID }?.projectID
+            return s.access(me, project: pid)?.canLog == true
         case "task":
             let existing = s.tasks[UUID(uuidString: r.id) ?? UUID()]
             let pid = d.tasks.first { $0.id.uuidString.lowercased() == r.id }?.projectID ?? existing?.projectID
@@ -536,7 +538,9 @@ final class TeamSpace: ObservableObject, Identifiable {
                 let rec = Rec(kind: parts[0], id: parts[1], json: Data())
                 if allowed(rec, s, d, del: true) { changes.append((parts[0], parts[1], nil)); deletions += 1 } else { reverted += 1 }
             }
-            if deletions > 20 && deletions * 2 > local.base.count && !allowMassDeleteOnce {
+            // Many deletions at once, or every team record this Mac knew: most likely damage, not a decision.
+            let wipesAll = deletions > 1 && deletions == local.base.count
+            if (deletions > 20 && deletions * 2 > local.base.count || wipesAll) && !allowMassDeleteOnce {
                 heldDeletions = deletions
                 lastError = "Team sync paused: this Mac would delete \(deletions) of \(local.base.count) team records."
                 return false
@@ -587,6 +591,8 @@ final class TeamSpace: ObservableObject, Identifiable {
             guard !done.contains(key), let p = s.project(ofTask: w.taskID), s.access(me, project: p)?.canLog == true,
                   d.tasks.contains(where: { $0.id == w.taskID }) else { continue }
             done.insert(key)
+            // An entry older than the team's lock would be refused: add nothing and announce nothing.
+            if s.settings.lockDays > 0, w.start < Date().addingTimeInterval(-Double(s.settings.lockDays) * 86400) { continue }
             let eid = TeamSharedWork.entryID(work: w.id, member: me)
             let slot = TeamState.entryKey(eid, me)
             guard s.entries[slot] == nil, s.stamps["entry:" + slot] == nil, !d.entries.contains(where: { $0.id == eid }) else { continue }
@@ -604,18 +610,33 @@ final class TeamSpace: ObservableObject, Identifiable {
         return true
     }
 
-    /// Logs work done together, once, for the people chosen (this person always included).
-    func logSharedWork(taskID: UUID, start: Date, end: Date, note: String, people: [UUID]) throws {
+    /// Logs work done together, once, for the people chosen. Managers may leave themselves out
+    /// (logging for others); everyone else is always included.
+    func logSharedWork(taskID: UUID, start: Date, end: Date, note: String, people: [UUID], includeMe: Bool = true) throws {
         guard let s = state, let me, let p = s.project(ofTask: taskID), s.access(me, project: p)?.canLog == true else {
             throw TeamError("You can log time only on projects you work on.")
         }
         guard end > start else { throw TeamError("The end must be after the start.") }
+        let manager = s.access(me, project: p) == .manager
+        var who = Set(people.filter { s.access($0, project: p)?.canLog == true })
+        if includeMe || !manager { who.insert(me) } else { who.remove(me) }
+        guard !who.isEmpty else { throw TeamError("Choose at least one person.") }
+        if s.settings.lockDays > 0, start < Date().addingTimeInterval(-Double(s.settings.lockDays) * 86400) {
+            throw TeamError("The team locks entries older than \(s.settings.lockDays) days, so this time cannot be logged. Ask an admin to change the lock in Team Settings.")
+        }
         let w = TeamSharedWork(taskID: taskID, start: start, end: end, note: note, organizer: me,
-                               attendees: Array(Set(people + [me])).sorted { $0.uuidString < $1.uuidString })
+                               attendees: who.sorted { $0.uuidString < $1.uuidString })
         guard write([("shared", w.id.uuidString.lowercased(), rec(w))]) else {
             throw TeamError(lastError ?? "The team folder could not be written.")
         }
         syncNow()
+        // Say it worked only when the team has it (and this person's own time, if they took part).
+        guard let after = state, after.sharedWork[w.id] != nil else {
+            throw TeamError("The shared work was not accepted by the team. " + (lastError ?? ""))
+        }
+        if who.contains(me), after.entries[TeamState.entryKey(TeamSharedWork.entryID(work: w.id, member: me), me)] == nil {
+            throw TeamError("The shared work was saved, but your own time has not reached the team folder yet. It is sent at the next sync. " + (lastError ?? ""))
+        }
     }
 
     private func finishRecovery() {
@@ -904,9 +925,13 @@ final class TeamManager: ObservableObject {
         if !running.isEmpty {
             for e in running { store.stop(entryID: e.id, prompt: false) }
             store.saveNow()
-            guard s.syncNow() else {
-                throw TeamError("Your timer was stopped, but the stop could not be sent to the team folder, so this Mac is still in \(s.name). Try again when the folder is available. " + (s.lastError ?? ""))
-            }
+        }
+        // Always send what is waiting (a stop from an earlier try may not have been written), then check the
+        // team's own copy: leaving with a timer still running there would leave it running for good.
+        let synced = s.syncNow()
+        let stillRunning = s.state?.entries.values.contains { $0.memberID == s.me && $0.isRunning } ?? false
+        if stillRunning || (!synced && !running.isEmpty) {
+            throw TeamError("Your timer was stopped here, but the stop has not reached the team folder yet, so this Mac is still in \(s.name). Try again when the folder is available. " + (s.lastError ?? ""))
         }
         // Stop this team's sync before its records leave the app's data. Otherwise the save below
         // starts a team sync that reads the missing records as deletions: an admin's would be sent
@@ -928,13 +953,29 @@ final class TeamManager: ObservableObject {
         return dirs.compactMap { d in
             let mine = d.appendingPathComponent("mine.json")
             guard fm.fileExists(atPath: d.appendingPathComponent("space.json").path), fm.fileExists(atPath: mine.path) else { return nil }
-            if let raw = try? Data(contentsOf: mine), let slice = try? Store.decoder.decode(AppData.self, from: raw) { return slice }
+            if let raw = try? Data(contentsOf: mine), let slice = try? Store.decoder.decode(AppData.self, from: raw),
+               !sliceLooksDamaged(raw: raw, slice: slice, dir: d) { return slice }
             // Unreadable: keep it for the person, and make this team rebuild from its folder
             // instead of reading the missing records as deletions.
             try? fm.moveItem(at: mine, to: d.appendingPathComponent("mine.json.unreadable-\(Int(Date().timeIntervalSince1970))"))
             try? Data().write(to: d.appendingPathComponent(TeamSpace.recoverMarker))
             return nil
         }
+    }
+
+    /// A copy that decodes can still be damaged (for example `{}`): its lists are missing, or it holds no
+    /// records of a kind this Mac had synced before. Reading it would turn every missing record into a deletion.
+    static func sliceLooksDamaged(raw: Data, slice: AppData, dir: URL) -> Bool {
+        guard let obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              ["projects", "tasks", "entries"].allSatisfy({ obj[$0] is [Any] }) else { return true }
+        let space = (try? Data(contentsOf: dir.appendingPathComponent("space.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let base = (space?["base"] as? [String: Any])?.keys.map { $0 } ?? []
+        func had(_ kind: String) -> Bool { base.contains { $0.hasPrefix(kind + ":") } }
+        let team = UUID(uuidString: dir.lastPathComponent)
+        if had("project") && !slice.projects.contains(where: { $0.teamID == team }) { return true }
+        if had("task") && slice.tasks.isEmpty { return true }
+        if had("entry") && slice.entries.isEmpty { return true }
+        return false
     }
 
     /// `force`: write this team's copy even when it holds nothing (after rebuilding it).

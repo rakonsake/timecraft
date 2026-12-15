@@ -43,12 +43,13 @@ enum TeamSpaceRegression {
         }
 
         // 1. An unreadable or missing local copy is rebuilt from the folder; nothing is deleted.
-        for broken in ["corrupt", "missing"] {
+        for broken in ["corrupt", "missing", "empty-object", "empty-lists"] {
             let (space, p, _, e, _) = try newTeam(broken)
             let mine = space.dir.appendingPathComponent("mine.json")
             precondition(fm.fileExists(atPath: mine.path))
-            if broken == "corrupt" {
-                try Data("broken".utf8).write(to: mine)
+            if broken != "missing" {
+                let text = ["corrupt": "broken", "empty-object": "{}", "empty-lists": #"{"projects":[],"tasks":[],"entries":[]}"#][broken]!
+                try Data(text.utf8).write(to: mine)
                 _ = TeamManager.localSlices()   // what the next launch does
                 precondition(space.needsRecovery && !fm.fileExists(atPath: mine.path))
             } else {
@@ -155,7 +156,7 @@ enum TeamSpaceRegression {
             let start = Date().addingTimeInterval(-3 * 3600)
             try space.logSharedWork(taskID: t.id, start: start, end: start.addingTimeInterval(1800), note: "Site visit", people: [other])
             let w = space.state!.sharedWork.values.first!
-            precondition(Set(w.attendees) == Set([other, space.me!]) && w.organizer == space.me)
+            precondition(w.attendees == [space.me!] && w.organizer == space.me, "someone not on the project is left out")
             let eid = TeamSharedWork.entryID(work: w.id, member: space.me!)
             precondition(store.entry(eid)?.note == "Site visit" && store.entry(eid)?.memberID == space.me)
             precondition(store.data.entries.filter { $0.id == eid }.count == 1)
@@ -168,5 +169,38 @@ enum TeamSpaceRegression {
             precondition(space.syncNow() && store.entry(eid) == nil, "a deleted shared entry stays deleted")
         }
         print("PASS team: shared work is added once and stays deleted")
+
+        // Leaving again after a failed try: the stop that could not be written is sent first.
+        do {
+            let (space, _, t, _, _) = try newTeam("leave-twice")
+            store.start(taskID: t.id, at: Date().addingTimeInterval(-60))
+            store.saveNow()
+            precondition(space.syncNow())
+            let log = space.folderURL.appendingPathComponent("log").appendingPathComponent(space.local.deviceID + ".jsonl")
+            try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: log.path)
+            var refused = false
+            do { try teams.leave(space, keepMine: true) } catch { refused = true }
+            precondition(refused && teams.spaces.contains { $0.id == space.id })
+            try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
+            try teams.leave(space, keepMine: true)
+            precondition(!folderState(space).state.entries.values.contains { $0.isRunning }, "the team timer must stop on the second try")
+        }
+        print("PASS team: leaving again after a failed try still stops the team timer")
+
+        // Shared work older than the lock is refused up front; nothing is announced.
+        do {
+            let (space, _, t, _, _) = try newTeam("locked")
+            var settings = space.state!.settings
+            settings.lockDays = 7
+            space.save(settings: settings)
+            let start = Date().addingTimeInterval(-9 * 86400)
+            var refused = false
+            do { try space.logSharedWork(taskID: t.id, start: start, end: start.addingTimeInterval(3600), note: "Trip", people: []) } catch { refused = true }
+            precondition(refused && space.state!.sharedWork.isEmpty && space.sharedAdded.isEmpty)
+            var empty = false
+            do { try space.logSharedWork(taskID: t.id, start: Date().addingTimeInterval(-600), end: Date(), note: "", people: [], includeMe: false) } catch { empty = true }
+            precondition(empty, "nobody to log for")
+        }
+        print("PASS team: shared work past the lock is refused; nobody chosen is refused")
     }
 }

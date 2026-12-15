@@ -60,6 +60,8 @@ Every client computes the same state from the same lines:
 3. Apply tasks, then shared work, then entries, in time order.
 4. For the same record, the later `(t, device)` wins.
 
+Tasks, shared work and entries are allowed if the signer has the access **now** (after all governance) **or had it at the line's `t`**. "At `t`" means the latest accepted `member` level, `assign` and `team` setting with a time at or before `t` (none before = no access). Taking access away, or turning `contributorsAddTasks` off, therefore stops new work but keeps tasks and time added before.
+
 ### Who may sign
 
 A line's signer is the device that wrote the log. Its `device` record must carry the same key as the log's header, must not be revoked at time `t`, and its member must not have been removed at time `t`. The payload's `m` must name that member.
@@ -68,7 +70,7 @@ A line's signer is the device that wrote the log. Its `device` record must carry
 - **A member** may change only their own name, colour and `shareLive`.
 - **Devices** are approved by an admin, or by the same member from an approved device. In that case the record must carry `proof`: the new device's signature over `TimeCraft team device\n<team>\n<member>\n<device>`.
 - **Managers** of a project may assign contributors and viewers to it, and manage its tasks. With `contributorsAddTasks` on, contributors may also add tasks that do not exist yet; changing, moving or deleting a task stays with managers.
-- **Shared work** may be logged by anyone with manager or contributor access to the task's project, with `end` after `start`. Only its organizer (or an admin) may change or delete it, and the organizer never changes. It holds no time itself: each attendee's client adds an entry of its own, with the id below, once. The entry is an ordinary entry, so the attendee may edit or delete it; a client never adds it again once that entry's key has a stamp in the folded state (it was written or deleted), or once that client has added it before.
+- **Shared work** may be logged by anyone with manager or contributor access to the task's project, with `end` after `start`. The organizer must be among the attendees unless they are a manager of the project (logging for others). With `lockDays` set, its `start` may not be older than that at the line's `t`. Only its organizer (or an admin) may change or delete it, and the organizer never changes. It holds no time itself: each attendee's client adds an entry of its own, with the id below, once. The entry is an ordinary entry, so the attendee may edit or delete it; a client never adds it again once that entry's key has a stamp in the folded state (it was written or deleted), or once that client has added it before.
   The entry id is the same on every device and platform: SHA-256 of the UTF-8 text `shared:<shared work id>:<member id>` (both ids lower case), first 16 bytes, with byte 6 set to `(b & 0x0F) | 0x40` and byte 8 to `(b & 0x3F) | 0x80`, read as a UUID in byte order. Test vector: work `11111111-2222-4333-8444-555555555555`, member `aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee` → `dbcda4db-6281-4550-a731-b2d6df13dbc9`.
 - **Entries** belong to the member who wrote them. They are stored under the key `<entry id>@<member id>`, so nobody can overwrite someone else's entry. The signer needs manager or contributor access to the entry's project, and with `lockDays` set, may not change entries older than that.
 
@@ -78,7 +80,7 @@ Removing a member sets `removedAt` and keeps the level, so what they did before 
 
 Each client keeps its device key and its copy of the verified lines under its own support folder (`teams/<team id>/`). It also keeps the person's own team entries, with their private diary text, in `mine.json`. On the Mac the key is a file only that user can read. On Windows it is encrypted with DPAPI for the current user.
 
-If `mine.json` cannot be read, the client moves it aside (`mine.json.unreadable-<time>`) and writes a `recover` marker; the same holds when `mine.json` is missing although records were synced before. Until the copy is rebuilt from the folder, the client sends nothing, so nothing missing locally is read as a deletion. A change that cannot be written to the log stays local and is sent at the next sync. Reports that cover a period count only the part of an entry inside it (an entry across midnight is split between the days).
+If `mine.json` cannot be read, lacks the `projects`, `tasks` or `entries` lists, or holds no records of a kind the client had synced before (for example `{}`), the client moves it aside (`mine.json.unreadable-<time>`) and writes a `recover` marker; the same holds when `mine.json` is missing although records were synced before. Until the copy is rebuilt from the folder, the client sends nothing, so nothing missing locally is read as a deletion. A sync that would delete every team record the client knew is held until the person confirms it. A change that cannot be written to the log stays local and is sent at the next sync. Reports that cover a period count only the part of an entry inside it (an entry across midnight is split between the days).
 
 ## Test fixtures
 

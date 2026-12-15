@@ -104,7 +104,7 @@ The dashboard shows time by person, role or project, who is working now, and a p
 
 Anyone with access to the shared folder can read its files: the settings change what TimeCraft shows, not who can read. Each device signs what it writes, so TimeCraft refuses changes made by someone without permission, and edits to the files themselves, and lists them under Settings › Teams.
 
-**Work done together:** for a meeting, an off-site event or a trip to a government office, choose Log Shared Work… on the team dashboard. Pick the task and the time, then either Everyone on This Project or the people who took part. Each person's TimeCraft adds the time to their own entries and tells them who logged it. Anyone can delete theirs; it does not come back.
+**Work done together:** for a meeting, an off-site event or a trip to a government office, choose Log Shared Work… on the team dashboard. Pick the task and the time, then either Everyone on This Project or the people who took part. Each person's TimeCraft adds the time to their own entries and tells them who logged it. Anyone can delete theirs; it does not come back. Managers can untick Include Me to log time for others only; everyone else is always included. Time older than the team's lock cannot be logged.
 
 **Tasks:** managers add and change a project's tasks. An admin can let contributors add tasks too (Team Settings › Contributors can add tasks to their projects); changing and deleting them stays with managers.
 

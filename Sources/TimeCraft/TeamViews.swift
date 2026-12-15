@@ -639,7 +639,19 @@ struct SharedWorkSheet: View {
     @State private var note = ""
     @State private var everyone = true
     @State private var chosen: Set<UUID> = []
+    @State private var includeMe = true
     @State private var error: String?
+
+    /// Managers (and admins) may log for others without taking part themselves.
+    private var isManager: Bool {
+        guard let s = space.state, let t = taskID.flatMap({ s.tasks[$0] }) else { return false }
+        return s.access(space.me, project: t.projectID) == .manager
+    }
+    private var count: Int {
+        let me = space.me
+        if everyone { return people.filter { $0.id != me }.count + (includeMe || !isManager ? 1 : 0) }
+        return chosen.filter { $0 != me }.count + (includeMe || !isManager ? 1 : 0)
+    }
 
     private var tasks: [(id: UUID, label: String)] {
         guard let s = space.state, let me = space.me else { return [] }
@@ -669,12 +681,16 @@ struct SharedWorkSheet: View {
                 TextField("Note", text: $note)
                 Toggle("Everyone on this project", isOn: $everyone)
                 if !everyone {
-                    ForEach(people) { m in
-                        Toggle(m.name + (m.id == space.me ? " (you)" : ""), isOn: Binding(
-                            get: { m.id == space.me || chosen.contains(m.id) },
+                    ForEach(people.filter { $0.id != space.me }) { m in
+                        Toggle(m.name, isOn: Binding(
+                            get: { chosen.contains(m.id) },
                             set: { on in if on { chosen.insert(m.id) } else { chosen.remove(m.id) } }))
-                            .disabled(m.id == space.me)
                     }
+                }
+                if isManager {
+                    Toggle("Include me (I took part)", isOn: $includeMe)
+                } else {
+                    Text("Your own time is always included.").readingFont(-2).foregroundStyle(.secondary)
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
@@ -682,16 +698,16 @@ struct SharedWorkSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Log for \(everyone ? people.count : chosen.subtracting([space.me ?? UUID()]).count + 1)") {
+                Button("Log for \(count)") {
                     guard let taskID else { return }
                     do {
                         try space.logSharedWork(taskID: taskID, start: start, end: end, note: note,
-                                                people: everyone ? people.map(\.id) : Array(chosen))
+                                                people: everyone ? people.map(\.id) : Array(chosen), includeMe: includeMe)
                         dismiss()
                     } catch { self.error = error.localizedDescription }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(taskID == nil || end <= start)
+                .disabled(taskID == nil || end <= start || count == 0)
             }
             .padding()
         }

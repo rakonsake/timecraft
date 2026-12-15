@@ -9,7 +9,12 @@ public class TeamSpaceTests : IDisposable
     readonly string root = Path.Combine(Path.GetTempPath(), "tc-teamspace-" + Guid.NewGuid().ToString("N"));
     string Shared => Path.Combine(root, "cloud");
 
-    public TeamSpaceTests() => Directory.CreateDirectory(Shared);
+    public TeamSpaceTests()
+    {
+        Directory.CreateDirectory(Shared);
+        // Other test classes leave the shared clock stopped; team lines need real, moving time.
+        Clock.Now = () => DateTimeOffset.UtcNow;
+    }
     public void Dispose() { try { Directory.Delete(root, true); } catch (IOException) { } }
 
     DataStore NewStore(string name)
@@ -191,13 +196,16 @@ public class TeamSpaceTests : IDisposable
     [Theory]
     [InlineData("corrupt")]
     [InlineData("missing")]
+    [InlineData("empty-object")]
+    [InlineData("empty-lists")]
     public void An_unreadable_or_missing_local_copy_is_rebuilt_and_deletes_nothing(string how)
     {
         var p = Setup();
         p.OwnerStore.Save();
         var mine = Path.Combine(p.Owner.Dir, "mine.json");
         Assert.True(File.Exists(mine));
-        if (how == "corrupt") File.WriteAllText(mine, "broken"); else File.Delete(mine);
+        if (how == "missing") File.Delete(mine);
+        else File.WriteAllText(mine, how switch { "corrupt" => "broken", "empty-object" => "{}", _ => """{"projects":[],"tasks":[],"entries":[]}""" });
 
         // Restart.
         var store = new DataStore(p.OwnerStore.Folder);
@@ -209,7 +217,7 @@ public class TeamSpaceTests : IDisposable
         Assert.True(space.NeedsRecovery);
         store.Save();   // an unrelated save must not hide the damage
         Assert.True(space.NeedsRecovery);
-        if (how == "corrupt") Assert.Single(Directory.GetFiles(space.Dir, "mine.json.unreadable-*"));
+        if (how != "missing") Assert.Single(Directory.GetFiles(space.Dir, "mine.json.unreadable-*"));
 
         Assert.True(space.SyncNow());
         Assert.Equal(0, Deletions(Shared));
@@ -386,6 +394,88 @@ public class TeamSpaceTests : IDisposable
     {
         Assert.Equal(Guid.Parse("dbcda4db-6281-4550-a731-b2d6df13dbc9"),
             TeamSharedWork.EntryId(Guid.Parse("11111111-2222-4333-8444-555555555555"), Guid.Parse("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")));
+    }
+
+    [Fact]
+    public void Leaving_again_after_a_failed_try_still_stops_the_team_timer()
+    {
+        var p = Setup();
+        var mgr = new TeamManager(p.NokStore, new NoKeyProtection(), "m2");
+        var tr = new Tracker(p.NokStore) { Teams = mgr };
+        tr.Start(p.Task.Id, Clock.Now().AddMinutes(-5));
+        p.NokStore.Save();
+        var space = Assert.Single(mgr.Spaces);
+        Assert.True(space.SyncNow());
+        var log = Path.Combine(TeamFolder.For(Shared), "log");
+        Directory.Move(log, log + "-away");
+        File.WriteAllText(log, "unavailable");
+        Assert.Throws<InvalidOperationException>(() => mgr.Leave(space, keepMine: true));
+        Assert.Single(mgr.Spaces);
+        File.Delete(log);
+        Directory.Move(log + "-away", log);
+        mgr.Leave(space, keepMine: true);           // the timer is already stopped here
+        Assert.Empty(mgr.Spaces);
+        Assert.DoesNotContain(Folded(Shared).Entries.Values, e => e.IsRunning);
+    }
+
+    [Fact]
+    public void Taking_access_away_keeps_earlier_tasks_and_time()
+    {
+        var p = Setup();
+        var nokId = p.Nok.Me!.Value;
+        p.Owner.Save(new TeamSettings { Name = "Studio", ContributorsAddTasks = true });
+        p.Nok.SyncNow();
+        var ev = new TaskItem { Name = "Event", ProjectId = p.Project.Id };
+        p.NokStore.Data.Tasks.Add(ev);
+        p.NokStore.Data.Entries.Add(new TimeEntry { TaskId = ev.Id, Start = At(6000), End = At(9600), Note = "setup" });
+        p.NokStore.Save();
+        Assert.True(p.Nok.SyncNow());
+        Assert.Contains(Folded(Shared).Entries.Values, e => e.Note == "setup");
+
+        p.Owner.Save(new TeamSettings { Name = "Studio", ContributorsAddTasks = false });
+        p.Nok.SyncNow();
+        var s = Folded(Shared);
+        Assert.True(s.Tasks.ContainsKey(ev.Id));
+        Assert.Contains(s.Entries.Values, e => e.Note == "setup" && e.MemberId == nokId);
+        Assert.Contains(p.NokStore.Data.Tasks, t => t.Id == ev.Id);
+
+        p.Owner.Remove(p.Owner.Team!.Assigns[TeamAssign.Key(p.Project.Id, nokId)]);
+        p.Owner.SyncNow();
+        Assert.Contains(p.Owner.Team!.Entries.Values, e => e.Note == "setup" && e.MemberId == nokId);
+        Assert.True(p.Owner.Team!.Tasks.ContainsKey(ev.Id));
+    }
+
+    [Fact]
+    public void Shared_work_past_the_lock_is_refused_and_announces_nothing()
+    {
+        var p = Setup();
+        p.Owner.Save(new TeamSettings { Name = "Studio", LockDays = 7 });
+        var start = Clock.Now().AddDays(-9);
+        Assert.Throws<InvalidOperationException>(() => p.Owner.LogSharedWork(p.Task.Id, start, start.AddHours(1), "Trip", [p.Nok.Me!.Value]));
+        Assert.Empty(p.Owner.Team!.SharedWork);
+        p.Nok.SyncNow();
+        Assert.Empty(p.Nok.SharedAdded);
+    }
+
+    [Fact]
+    public void Managers_can_log_shared_work_for_others_only()
+    {
+        var p = Setup();
+        var nokId = p.Nok.Me!.Value;
+        var ownerId = p.Owner.Me!.Value;
+        var start = Clock.Now().AddHours(-3);
+        p.Owner.LogSharedWork(p.Task.Id, start, start.AddHours(1), "Government office", [nokId], includeMe: false);
+        var w = Assert.Single(p.Owner.Team!.SharedWork.Values);
+        Assert.Equal([nokId], w.Attendees);
+        Assert.DoesNotContain(p.OwnerStore.Data.Entries, e => e.Id == TeamSharedWork.EntryId(w.Id, ownerId));
+        p.Nok.SyncNow();
+        Assert.Contains(p.NokStore.Data.Entries, e => e.Id == TeamSharedWork.EntryId(w.Id, nokId));
+
+        // A contributor is always included.
+        p.Nok.LogSharedWork(p.Task.Id, start, start.AddMinutes(30), "Errand", [ownerId], includeMe: false);
+        var mine = p.Nok.Team!.SharedWork.Values.Single(x => x.Note == "Errand");
+        Assert.Contains(nokId, mine.Attendees);
+        Assert.Contains(ownerId, mine.Attendees);
     }
 
     [Fact]

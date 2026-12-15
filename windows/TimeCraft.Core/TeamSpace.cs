@@ -94,7 +94,13 @@ public static class TeamSlices
         {
             var mine = Path.Combine(dir, "mine.json");
             if (!File.Exists(Path.Combine(dir, "space.json")) || !File.Exists(mine)) continue;
-            try { Merge(DataStore.Decode(File.ReadAllBytes(mine)), into); }
+            try
+            {
+                var raw = File.ReadAllBytes(mine);
+                var slice = DataStore.Decode(raw);
+                if (SliceLooksDamaged(raw, slice, dir)) throw new InvalidDataException("The team copy holds none of the records synced before.");
+                Merge(slice, into);
+            }
             catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
             {
                 // Unreadable: keep it for the person, and make this team rebuild from its folder
@@ -103,6 +109,26 @@ public static class TeamSlices
                 try { File.WriteAllBytes(Path.Combine(dir, TeamSpace.RecoverMarker), []); } catch (Exception m) when (m is IOException or UnauthorizedAccessException) { }
             }
         }
+    }
+
+    /// <summary>A copy that decodes can still be damaged (for example <c>{}</c>): its lists are missing, or it holds no
+    /// records of a kind this computer had synced before. Reading it would turn every missing record into a deletion.</summary>
+    public static bool SliceLooksDamaged(byte[] raw, AppData slice, string dir)
+    {
+        try
+        {
+            if (JsonNode.Parse(raw) is not JsonObject o || new[] { "projects", "tasks", "entries" }.Any(k => o[k] is not JsonArray)) return true;
+            var basePath = Path.Combine(dir, "space.json");
+            var keys = File.Exists(basePath) && JsonNode.Parse(File.ReadAllBytes(basePath)) is JsonObject sp && sp["base"] is JsonObject b
+                ? b.Select(kv => kv.Key).ToList() : [];
+            bool Had(string kind) => keys.Any(k => k.StartsWith(kind + ":", StringComparison.Ordinal));
+            Guid? team = Guid.TryParse(Path.GetFileName(dir), out var g) ? g : null;
+            if (Had("project") && !slice.Projects.Any(p => p.TeamId == team)) return true;
+            if (Had("task") && slice.Tasks.Count == 0) return true;
+            if (Had("entry") && slice.Entries.Count == 0) return true;
+            return false;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return true; }
     }
 
     /// <param name="force">Write this team's copy even when it holds nothing (after rebuilding it).</param>
@@ -660,7 +686,8 @@ public sealed class TeamSpace
             case "entry":
                 var g = Guid.TryParse(id, out var x) ? x : Guid.Empty;
                 var e = d.Entries.FirstOrDefault(y => y.Id == g) ?? (s.Entries.TryGetValue(TeamState.EntryKey(g, me), out var se) ? se : null);
-                return e is null || s.Access(me, s.ProjectOfTask(e.TaskId))?.CanLog() == true;
+                // A task added in this same sync is not in the team's copy yet: look in this computer's data too.
+                return e is null || s.Access(me, s.ProjectOfTask(e.TaskId) ?? d.Tasks.FirstOrDefault(t => t.Id == e.TaskId)?.ProjectId)?.CanLog() == true;
             case "task":
                 var tg = Guid.TryParse(id, out var y2) ? y2 : Guid.Empty;
                 s.Tasks.TryGetValue(tg, out var existing);
@@ -723,7 +750,9 @@ public sealed class TeamSpace
                 if (parts.Length != 2) continue;
                 if (Allowed(parts[0], parts[1], s, d, del: true)) { changes.Add(new Change(parts[0], parts[1], null)); deletions++; } else reverted++;
             }
-            if (RecordSync.IsMassDeletion(deletions, State.Base.Count) && !allowMassDeleteOnce)
+            // Many deletions at once, or every team record this computer knew: most likely damage, not a decision.
+            var wipesAll = deletions > 1 && deletions == State.Base.Count;
+            if ((RecordSync.IsMassDeletion(deletions, State.Base.Count) || wipesAll) && !allowMassDeleteOnce)
             {
                 HeldDeletions = deletions;
                 LastError = $"Team sync paused: this computer would delete {deletions} of {State.Base.Count} team records.";
@@ -768,6 +797,8 @@ public sealed class TeamSpace
             if (done.Contains(key) || s.ProjectOfTask(w.TaskId) is not { } p || s.Access(me, p)?.CanLog() != true
                 || !d.Tasks.Any(t => t.Id == w.TaskId)) continue;
             done.Add(key);
+            // An entry older than the team's lock would be refused: add nothing and announce nothing.
+            if (s.Settings.LockDays > 0 && w.Start < TeamJson.Seconds(Clock.Now()) - s.Settings.LockDays * 86400.0) continue;
             var eid = TeamSharedWork.EntryId(w.Id, me);
             var slot = TeamState.EntryKey(eid, me);
             if (s.Entries.ContainsKey(slot) || s.Stamps.ContainsKey("entry:" + slot) || d.Entries.Any(e => e.Id == eid)) continue;
@@ -790,21 +821,33 @@ public sealed class TeamSpace
         return d.Entries.Count != countBefore;
     }
 
-    /// <summary>Logs work done together, once, for the people chosen (this person always included).</summary>
-    public void LogSharedWork(Guid taskId, DateTimeOffset start, DateTimeOffset end, string note, IEnumerable<Guid> people)
+    /// <summary>Logs work done together, once, for the people chosen. Managers may leave themselves out
+    /// (logging for others); everyone else is always included.</summary>
+    public void LogSharedWork(Guid taskId, DateTimeOffset start, DateTimeOffset end, string note, IEnumerable<Guid> people, bool includeMe = true)
     {
         if (Team is not { } s || Me is not { } me || s.ProjectOfTask(taskId) is not { } p || s.Access(me, p)?.CanLog() != true)
             throw new InvalidOperationException("You can log time only on projects you work on.");
         var st = Math.Floor(TeamJson.Seconds(start)); var en = Math.Floor(TeamJson.Seconds(end));
         if (!(en > st)) throw new InvalidOperationException("The end must be after the start.");
+        var manager = s.Access(me, p) == ProjectAccess.Manager;
+        var who = people.Where(x => s.Access(x, p)?.CanLog() == true).ToHashSet();
+        if (includeMe || !manager) who.Add(me); else who.Remove(me);
+        if (who.Count == 0) throw new InvalidOperationException("Choose at least one person.");
+        if (s.Settings.LockDays > 0 && st < TeamJson.Seconds(Clock.Now()) - s.Settings.LockDays * 86400.0)
+            throw new InvalidOperationException($"The team locks entries older than {s.Settings.LockDays} days, so this time cannot be logged. Ask an admin to change the lock in Team Settings.");
         var w = new TeamSharedWork
         {
             TaskId = taskId, Start = st, End = en, Note = note, Organizer = me,
-            Attendees = people.Append(me).Distinct().OrderBy(GuidText.Upper, StringComparer.Ordinal).ToList(),
+            Attendees = who.OrderBy(GuidText.Upper, StringComparer.Ordinal).ToList(),
         };
         if (!Write([new Change("shared", GuidText.Lower(w.Id), w.ToJson())]))
             throw new InvalidOperationException(LastError ?? "The team folder could not be written.");
         SyncNow();
+        // Say it worked only when the team has it (and this person's own time, if they took part).
+        if (Team is not { } after || !after.SharedWork.ContainsKey(w.Id))
+            throw new InvalidOperationException("The shared work was not accepted by the team. " + LastError);
+        if (who.Contains(me) && !after.Entries.ContainsKey(TeamState.EntryKey(TeamSharedWork.EntryId(w.Id, me), me)))
+            throw new InvalidOperationException("The shared work was saved, but your own time has not reached the team folder yet. It is sent at the next sync. " + LastError);
     }
 
     /// <summary>Set while leaving: this space never syncs again.</summary>
@@ -1091,9 +1134,13 @@ public sealed class TeamManager : ITeamInfo
             var now = Clock.NowWholeSeconds();
             foreach (var e in running) e.End = now < e.Start ? e.Start : now;
             store.Save();
-            if (!s.SyncNow())
-                throw new InvalidOperationException($"Your timer was stopped, but the stop could not be sent to the team folder, so this computer is still in {s.Name}. Try again when the folder is available. {s.LastError}");
         }
+        // Always send what is waiting (a stop from an earlier try may not have been written), then check the
+        // team's own copy: leaving with a timer still running there would leave it running for good.
+        var synced = s.SyncNow();
+        var stillRunning = s.Me is { } me && s.Team is { } t && t.Entries.Values.Any(e => e.MemberId == me && e.IsRunning);
+        if (stillRunning || (!synced && running.Count > 0))
+            throw new InvalidOperationException($"Your timer was stopped here, but the stop has not reached the team folder yet, so this computer is still in {s.Name}. Try again when the folder is available. {s.LastError}");
         s.Detached = true;
         store.BackupNow();
         s.RemoveFromStore(keepMine);

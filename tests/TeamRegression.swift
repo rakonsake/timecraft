@@ -272,6 +272,28 @@ enum TeamRegression {
         precondition(ta.tasks[byNok.id]?.name == "Site visit" && ta.tasks[task.id]?.name == "Wireframes" && ta.tasks[viewerTask.id] == nil)
         print("PASS team contributors add tasks only when allowed")
 
+        // Taking access away stops new work and keeps what was done before (judged when it was signed).
+        var hist = tasksOn
+        hist.append(line(&nokDev, nokID, "entry", lid(entry.id), 715, entry))
+        hist.append(line(&owner, ownerID, "team", lid(g.teamID), 800, TeamSettings(name: "Studio")))   // setting off again
+        let lateTask = TaskItem(projectID: project.id, name: "Too late")
+        hist.append(line(&nokDev, nokID, "task", lid(lateTask.id), 810, lateTask))
+        var hs = TeamFold.fold(genesis: g, lines: hist)
+        precondition(hs.tasks[byNok.id] != nil && hs.tasks[lateTask.id] == nil, "a task added while allowed stays")
+        hist.append(del(&owner, ownerID, "assign", TeamAssign.key(project.id, nokID), 900))      // off the project
+        var lateEntry = entry
+        lateEntry.id = UUID()
+        hist.append(line(&nokDev, nokID, "entry", lid(lateEntry.id), 901, lateEntry))
+        hs = TeamFold.fold(genesis: g, lines: hist)
+        precondition(hs.entries[TeamState.entryKey(entry.id, nokID)] != nil, "time logged while on the project stays")
+        precondition(hs.entries[TeamState.entryKey(lateEntry.id, nokID)] == nil && hs.tasks[byNok.id] != nil)
+        var nokViewer = nok
+        nokViewer.level = .viewer
+        var demoted = tasksOn
+        demoted.append(line(&owner, ownerID, "member", lid(nokID), 900, nokViewer))
+        precondition(TeamFold.fold(genesis: g, lines: demoted).entries[TeamState.entryKey(entry.id, nokID)] != nil, "a viewer keeps earlier time")
+        print("PASS team access taken away keeps earlier tasks and time")
+
         // Shared work: a contributor logs it; viewers cannot; only the organizer (or an admin) changes it.
         let work = TeamSharedWork(taskID: task.id, start: Date(timeIntervalSince1970: 9000), end: Date(timeIntervalSince1970: 12600),
                                   note: "Event setup", organizer: nokID, attendees: [nokID, ownerID])
@@ -284,8 +306,16 @@ enum TeamRegression {
         let byViewer = TeamSharedWork(taskID: task.id, start: Date(timeIntervalSince1970: 9000), end: Date(timeIntervalSince1970: 9600),
                                       note: "", organizer: mint.id, attendees: [mint.id])
         sw.append(line(&mintDev, mint.id, "shared", lid(byViewer.id), 722, byViewer))
+        // Only managers log for others without taking part.
+        let forOthers = TeamSharedWork(taskID: task.id, start: Date(timeIntervalSince1970: 9000), end: Date(timeIntervalSince1970: 9600),
+                                       note: "", organizer: nokID, attendees: [ownerID])
+        sw.append(line(&nokDev, nokID, "shared", lid(forOthers.id), 723, forOthers))
+        let byOwnerForNok = TeamSharedWork(taskID: task.id, start: Date(timeIntervalSince1970: 9000), end: Date(timeIntervalSince1970: 9600),
+                                           note: "Government office", organizer: ownerID, attendees: [nokID])
+        sw.append(line(&owner, ownerID, "shared", lid(byOwnerForNok.id), 724, byOwnerForNok))
         let swState = TeamFold.fold(genesis: g, lines: sw)
         precondition(swState.sharedWork[work.id]?.note == "Event setup" && swState.sharedWork[byViewer.id] == nil)
+        precondition(swState.sharedWork[forOthers.id] == nil && swState.sharedWork[byOwnerForNok.id] != nil)
         precondition(TeamSharedWork.entryID(work: UUID(uuidString: "11111111-2222-4333-8444-555555555555")!,
                                             member: UUID(uuidString: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")!)
                      == UUID(uuidString: "dbcda4db-6281-4550-a731-b2d6df13dbc9")!, "the same id as Windows")

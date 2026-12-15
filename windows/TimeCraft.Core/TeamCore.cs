@@ -412,6 +412,11 @@ public sealed class TeamState
     public Dictionary<string, TimeEntry> Entries { get; } = [];
     public Dictionary<string, (double T, string D)> Stamps { get; } = [];
     public List<TeamRejection> Rejected { get; } = [];
+    /// <summary>Accepted levels, assignments and settings in time order: what someone was allowed to do when they
+    /// signed a line. Taking access away stops new work but keeps what was done before.</summary>
+    public Dictionary<Guid, List<(double T, TeamLevel Level)>> LevelHistory { get; } = [];
+    public Dictionary<string, List<(double T, ProjectAccess? Access)>> AssignHistory { get; } = [];
+    public List<(double T, bool ContributorsAddTasks)> SettingsHistory { get; } = [];
 
     public TeamState(TeamGenesis g)
     {
@@ -433,6 +438,51 @@ public sealed class TeamState
         ProjectAccess? a = Assigns.TryGetValue(TeamAssign.Key(p, mid), out var x) ? x.Access : null;
         if (Level(mid) == TeamLevel.Viewer && a is not null) return ProjectAccess.Viewer;
         return a;
+    }
+
+    /// <summary>Access at time t, from the accepted history (null before anything was granted).</summary>
+    public ProjectAccess? AccessAt(Guid? m, Guid? project, double t)
+    {
+        if (m is not { } mid || project is not { } p || !Projects.ContainsKey(p)) return null;
+        TeamLevel? level = mid == Genesis.OwnerId ? TeamLevel.Owner
+            : LevelHistory.TryGetValue(mid, out var lh) && lh.Any(x => x.T <= t) ? lh.Last(x => x.T <= t).Level : null;
+        if (level?.IsAdmin() == true) return ProjectAccess.Manager;
+        ProjectAccess? a = AssignHistory.TryGetValue(TeamAssign.Key(p, mid), out var ah) && ah.Any(x => x.T <= t) ? ah.Last(x => x.T <= t).Access : null;
+        if (level == TeamLevel.Viewer && a is not null) return ProjectAccess.Viewer;
+        return a;
+    }
+
+    /// <summary>May log time on the project: now, or when the line was signed (so history stays when access is taken away).</summary>
+    public bool CanLog(Guid m, Guid p, double t) => Access(m, p)?.CanLog() == true || AccessAt(m, p, t)?.CanLog() == true;
+
+    public bool IsManager(Guid m, Guid? p, double t) => Access(m, p) == ProjectAccess.Manager || AccessAt(m, p, t) == ProjectAccess.Manager;
+
+    public bool ContributorsAddTasksAt(double t) => SettingsHistory.Any(x => x.T <= t) && SettingsHistory.Last(x => x.T <= t).ContributorsAddTasks;
+
+    /// <summary>Fills the histories from the governance lines that were accepted, sorted by (t, device, line).</summary>
+    public void RecordHistory(IEnumerable<TeamLine> accepted)
+    {
+        foreach (var l in accepted)
+        {
+            switch (l.Kind)
+            {
+                case "member":
+                    if (l.Del || !Guid.TryParse(l.Id, out var id) || l.Rec is null || TeamMember.From(l.Rec) is not { } m) continue;
+                    if (!LevelHistory.TryGetValue(id, out var lh)) LevelHistory[id] = lh = [];
+                    lh.Add((l.T, m.Level));
+                    break;
+                case "assign":
+                    if (!AssignHistory.TryGetValue(l.Id, out var ah)) AssignHistory[l.Id] = ah = [];
+                    if (l.Del) { ah.Add((l.T, null)); continue; }
+                    if (l.Rec is null || TeamAssign.From(l.Rec) is not { } a) continue;
+                    ah.Add((l.T, a.Access));
+                    break;
+                case "team":
+                    if (l.Del || l.Rec is null) continue;
+                    SettingsHistory.Add((l.T, TeamSettings.From(l.Rec).ContributorsAddTasks));
+                    break;
+            }
+        }
     }
 
     public Guid? Signer(TeamLine l)
@@ -475,16 +525,19 @@ public static class TeamFold
         sorted.Sort(Order);
         var pending = sorted.Where(l => Governance.Contains(l.Kind)).ToList();
         var progress = true;
+        var accepted = new List<TeamLine>();
         while (progress && pending.Count > 0)
         {
             progress = false;
             var rest = new List<TeamLine>();
             foreach (var l in pending)
             {
-                if (Governs(l, s)) progress = true; else rest.Add(l);
+                if (Governs(l, s)) { progress = true; accepted.Add(l); } else rest.Add(l);
             }
             pending = rest;
         }
+        accepted.Sort(Order);
+        s.RecordHistory(accepted);
         foreach (var l in pending)
             s.Rejected.Add(new TeamRejection(l.Device, l.Seq, l.Kind, s.Signer(l) is null ? "Signed by a device that is not approved" : "Not allowed for this person"));
         foreach (var l in sorted.Where(l => l.Kind == "task")) if (ApplyTask(l, s) is { } r) s.Rejected.Add(r);
@@ -632,15 +685,18 @@ public static class TeamFold
         s.Tasks.TryGetValue(uuid, out var current);
         if (l.Del)
         {
-            if (!(s.Access(m, current?.ProjectId) == ProjectAccess.Manager || (current is null && s.IsAdmin(m)))) return Reject(l, "Only managers delete tasks");
+            if (!(s.IsManager(m, current?.ProjectId, l.T) || (current is null && s.IsAdmin(m)))) return Reject(l, "Only managers delete tasks");
             if (Newer(l, s)) { s.Tasks.Remove(uuid); Stamp(l, s); }
             return null;
         }
         if (l.Rec is null || Record<TaskItem>(l.Rec, "task") is not { } v || v.Id != uuid) return Reject(l, "Unreadable task");
         // With the team's setting on, contributors may add tasks; changing them stays with managers.
-        var adding = current is null && s.Settings.ContributorsAddTasks && s.Access(m, v.ProjectId)?.CanLog() == true;
-        if (s.Access(m, v.ProjectId) != ProjectAccess.Manager && !adding) return Reject(l, "Only managers change tasks");
-        if (current is not null && current.ProjectId != v.ProjectId && s.Access(m, current.ProjectId) != ProjectAccess.Manager)
+        // Judged now or when it was signed, so turning the setting off later keeps the tasks added before.
+        var adding = current is null
+            && ((s.Settings.ContributorsAddTasks && s.Access(m, v.ProjectId)?.CanLog() == true)
+                || (s.ContributorsAddTasksAt(l.T) && s.AccessAt(m, v.ProjectId, l.T)?.CanLog() == true));
+        if (!s.IsManager(m, v.ProjectId, l.T) && !adding) return Reject(l, "Only managers change tasks");
+        if (current is not null && current.ProjectId != v.ProjectId && !s.IsManager(m, current.ProjectId, l.T))
             return Reject(l, "Only managers of both projects move tasks");
         if (Newer(l, s)) { s.Tasks[uuid] = v; Stamp(l, s); }
         return null;
@@ -660,7 +716,10 @@ public static class TeamFold
         if (l.Rec is null || TeamSharedWork.From(l.Rec) is not { } v || v.Id != uuid) return Reject(l, "Unreadable shared work");
         if (v.Organizer != (current?.Organizer ?? m)) return Reject(l, "Shared work names another organizer");
         if (!(v.End > v.Start)) return Reject(l, "Shared work has no length");
-        if (s.ProjectOfTask(v.TaskId) is not { } p || s.Access(m, p)?.CanLog() != true) return Reject(l, "Not a contributor on this project");
+        if (s.ProjectOfTask(v.TaskId) is not { } p || !s.CanLog(m, p, l.T)) return Reject(l, "Not a contributor on this project");
+        // Logging only for others (without yourself) is for managers.
+        if (!v.Attendees.Contains(v.Organizer) && !s.IsManager(m, p, l.T)) return Reject(l, "Only managers log shared work without taking part");
+        if (s.Settings.LockDays > 0 && v.Start < l.T - s.Settings.LockDays * 86400.0) return Reject(l, "Shared work is locked");
         if (Newer(l, s)) { s.SharedWork[uuid] = v; Stamp(l, s); }
         return null;
     }
@@ -682,7 +741,7 @@ public static class TeamFold
         if (l.Rec is null || Record<TimeEntry>(l.Rec, "entry") is not { } v || v.Id != uuid) return Reject(l, "Unreadable entry");
         if (v.MemberId != m) return Reject(l, "Entry names another person");
         if (s.ProjectOfTask(v.TaskId) is not { } p) return Reject(l, "Unknown task");
-        if (s.Access(m, p)?.CanLog() != true) return Reject(l, "Not a contributor on this project");
+        if (!s.CanLog(m, p, l.T)) return Reject(l, "Not a contributor on this project");
         if (Locked(v) || (current is not null && Locked(current))) return Reject(l, "Entry is locked");
         v.Diary = "";
         v.Rating = null;

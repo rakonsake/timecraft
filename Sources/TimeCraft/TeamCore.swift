@@ -359,6 +359,11 @@ struct TeamState {
     /// Newest accepted change per "kind:id": (time, device).
     var stamps: [String: (t: Double, d: String)] = [:]
     var rejected: [TeamRejection] = []
+    /// Accepted levels, assignments and settings in time order: what someone was allowed to do when they
+    /// signed a line. Taking access away stops new work but keeps what was done before.
+    var levelHistory: [UUID: [(t: Double, level: TeamLevel)]] = [:]
+    var assignHistory: [String: [(t: Double, access: ProjectAccess?)]] = [:]
+    var settingsHistory: [(t: Double, contributorsAddTasks: Bool)] = []
 
     init(genesis: TeamGenesis) {
         self.genesis = genesis
@@ -378,6 +383,48 @@ struct TeamState {
         let a = assigns[TeamAssign.key(project, m)]?.access
         if level(m) == .viewer, a != nil { return .viewer }
         return a
+    }
+
+    /// Access at time t, from the accepted history (nil before anything was granted).
+    func access(_ m: UUID?, project: UUID?, at t: Double) -> ProjectAccess? {
+        guard let m, let project, projects[project] != nil else { return nil }
+        let level: TeamLevel? = m == genesis.ownerID ? .owner : levelHistory[m]?.last(where: { $0.t <= t })?.level
+        if level?.isAdmin == true { return .manager }
+        let a = assignHistory[TeamAssign.key(project, m)]?.last(where: { $0.t <= t })?.access
+        if level == .viewer, a != nil { return .viewer }
+        return a
+    }
+
+    /// May log time on the project: now, or when the line was signed (so history stays when access is taken away).
+    func canLog(_ m: UUID, project p: UUID, at t: Double) -> Bool {
+        access(m, project: p)?.canLog == true || access(m, project: p, at: t)?.canLog == true
+    }
+
+    func isManager(_ m: UUID, project p: UUID?, at t: Double) -> Bool {
+        access(m, project: p) == .manager || access(m, project: p, at: t) == .manager
+    }
+
+    func contributorsAddTasks(at t: Double) -> Bool {
+        settingsHistory.last(where: { $0.t <= t })?.contributorsAddTasks ?? false
+    }
+
+    /// Fills the histories from the governance lines that were accepted, sorted by (t, device, line).
+    mutating func recordHistory(_ accepted: [TeamLine]) {
+        for l in accepted {
+            switch l.kind {
+            case "member":
+                guard !l.del, let id = UUID(uuidString: l.id), let rec = l.rec, let m = try? TeamFold.decoder.decode(TeamMember.self, from: rec) else { continue }
+                levelHistory[id, default: []].append((l.t, m.level))
+            case "assign":
+                if l.del { assignHistory[l.id, default: []].append((l.t, nil)); continue }
+                guard let rec = l.rec, let a = try? TeamFold.decoder.decode(TeamAssign.self, from: rec) else { continue }
+                assignHistory[l.id, default: []].append((l.t, a.access))
+            case "team":
+                guard !l.del, let rec = l.rec, let v = try? TeamFold.decoder.decode(TeamSettings.self, from: rec) else { continue }
+                settingsHistory.append((l.t, v.contributorsAddTasks))
+            default: continue
+            }
+        }
     }
 
     /// The member whose device signed a line, if that device and member were valid at time t.
@@ -427,17 +474,19 @@ enum TeamFold {
         // Governance lines may be signed by people whose own approval arrives later in time
         // (clocks differ): keep passing over the rest until nothing more is accepted.
         var progress = true
+        var accepted: [TeamLine] = []
         while progress && !pending.isEmpty {
             progress = false
             var rest: [TeamLine] = []
             for l in pending {
                 switch authorizeGovernance(l, &s) {
-                case .accepted: progress = true
+                case .accepted: progress = true; accepted.append(l)
                 case .notYet: rest.append(l)
                 }
             }
             pending = rest
         }
+        s.recordHistory(accepted.sorted(by: ordered))
         for l in pending {
             s.rejected.append(TeamRejection(device: l.device, seq: l.seq, kind: l.kind, reason: governanceReason(l, s)))
         }
@@ -570,15 +619,18 @@ enum TeamFold {
         guard let uuid = UUID(uuidString: l.id) else { return reject(l, "Bad id") }
         let current = s.tasks[uuid]
         if l.del {
-            guard s.access(m, project: current?.projectID) == .manager || current == nil && s.isAdmin(m) else { return reject(l, "Only managers delete tasks") }
+            guard s.isManager(m, project: current?.projectID, at: l.t) || current == nil && s.isAdmin(m) else { return reject(l, "Only managers delete tasks") }
             if newer(l, s) { s.tasks.removeValue(forKey: uuid); s.stamps[l.key2] = (l.t, l.device) }
             return nil
         }
         guard let rec = l.rec, let v = try? decoder.decode(TaskItem.self, from: rec), v.id == uuid else { return reject(l, "Unreadable task") }
         // With the team's setting on, contributors may add tasks; changing them stays with managers.
-        let adding = current == nil && s.settings.contributorsAddTasks && s.access(m, project: v.projectID)?.canLog == true
-        guard s.access(m, project: v.projectID) == .manager || adding else { return reject(l, "Only managers change tasks") }
-        if let current, current.projectID != v.projectID, s.access(m, project: current.projectID) != .manager {
+        // Judged now or when it was signed, so turning the setting off later keeps the tasks added before.
+        let adding = current == nil
+            && (s.settings.contributorsAddTasks && s.access(m, project: v.projectID)?.canLog == true
+                || s.contributorsAddTasks(at: l.t) && s.access(m, project: v.projectID, at: l.t)?.canLog == true)
+        guard s.isManager(m, project: v.projectID, at: l.t) || adding else { return reject(l, "Only managers change tasks") }
+        if let current, current.projectID != v.projectID, !s.isManager(m, project: current.projectID, at: l.t) {
             return reject(l, "Only managers of both projects move tasks")
         }
         if newer(l, s) { s.tasks[uuid] = v; s.stamps[l.key2] = (l.t, l.device) }
@@ -597,7 +649,10 @@ enum TeamFold {
         guard let rec = l.rec, let v = try? decoder.decode(TeamSharedWork.self, from: rec), v.id == uuid else { return reject(l, "Unreadable shared work") }
         guard v.organizer == (current?.organizer ?? m) else { return reject(l, "Shared work names another organizer") }
         guard v.end > v.start else { return reject(l, "Shared work has no length") }
-        guard let p = s.project(ofTask: v.taskID), s.access(m, project: p)?.canLog == true else { return reject(l, "Not a contributor on this project") }
+        guard let p = s.project(ofTask: v.taskID), s.canLog(m, project: p, at: l.t) else { return reject(l, "Not a contributor on this project") }
+        // Logging only for others (without yourself) is for managers.
+        guard v.attendees.contains(v.organizer) || s.isManager(m, project: p, at: l.t) else { return reject(l, "Only managers log shared work without taking part") }
+        if s.settings.lockDays > 0, v.start.timeIntervalSince1970 < l.t - Double(s.settings.lockDays) * 86400 { return reject(l, "Shared work is locked") }
         if newer(l, s) { s.sharedWork[uuid] = v; s.stamps[l.key2] = (l.t, l.device) }
         return nil
     }
@@ -623,7 +678,7 @@ enum TeamFold {
         guard let rec = l.rec, var v = try? decoder.decode(TimeEntry.self, from: rec), v.id == uuid else { return reject(l, "Unreadable entry") }
         guard v.memberID == m else { return reject(l, "Entry names another person") }
         guard let p = s.project(ofTask: v.taskID) else { return reject(l, "Unknown task") }
-        guard s.access(m, project: p)?.canLog == true else { return reject(l, "Not a contributor on this project") }
+        guard s.canLog(m, project: p, at: l.t) else { return reject(l, "Not a contributor on this project") }
         if locked(v) || (current.map(locked) ?? false) { return reject(l, "Entry is locked") }
         v.diary = ""
         v.rating = nil
