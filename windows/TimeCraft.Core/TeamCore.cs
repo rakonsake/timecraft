@@ -739,6 +739,17 @@ public static class TeamFold
         var stampKey = "entry:" + slot;
         s.Entries.TryGetValue(slot, out var current);
         bool Locked(TimeEntry e) => s.IsLocked(TeamJson.Seconds(e.Start), l.T);
+        // An attendee's first copy of accepted shared work is judged by the lock when the shared work was
+        // accepted, so someone who syncs after a lock was turned on still gets their time. Later edits are not.
+        bool FromSharedWork(TimeEntry e)
+        {
+            if (current is not null) return false;
+            var w = s.SharedWork.Values.FirstOrDefault(x => TeamSharedWork.EntryId(x.Id, m) == uuid);
+            if (w is null || !w.Attendees.Contains(m) || w.TaskId != e.TaskId || w.Start != TeamJson.Seconds(e.Start)
+                || e.End is not { } end || w.End != TeamJson.Seconds(end)
+                || !s.Stamps.TryGetValue("shared:" + GuidText.Lower(w.Id), out var accepted)) return false;
+            return !s.IsLocked(TeamJson.Seconds(e.Start), accepted.T);
+        }
         if (l.Del)
         {
             if (current is not null && Locked(current)) return Reject(l, "Entry is locked");
@@ -749,7 +760,7 @@ public static class TeamFold
         if (v.MemberId != m) return Reject(l, "Entry names another person");
         if (s.ProjectOfTask(v.TaskId) is not { } p) return Reject(l, "Unknown task");
         if (!s.CanLog(m, p, l.T)) return Reject(l, "Not a contributor on this project");
-        if (Locked(v) || (current is not null && Locked(current))) return Reject(l, "Entry is locked");
+        if ((Locked(v) && !FromSharedWork(v)) || (current is not null && Locked(current))) return Reject(l, "Entry is locked");
         v.Diary = "";
         v.Rating = null;
         if (Newer(l, s, stampKey)) { s.Entries[slot] = v; Stamp(l, s, stampKey); }

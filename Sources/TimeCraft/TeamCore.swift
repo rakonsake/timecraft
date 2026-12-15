@@ -681,6 +681,14 @@ enum TeamFold {
         func locked(_ e: TimeEntry) -> Bool {
             s.isLocked(start: e.start, at: l.t)
         }
+        // An attendee's first copy of accepted shared work is judged by the lock when the shared work was
+        // accepted, so someone who syncs after a lock was turned on still gets their time. Later edits are not.
+        func fromSharedWork(_ e: TimeEntry) -> Bool {
+            guard current == nil, let w = s.sharedWork.values.first(where: { TeamSharedWork.entryID(work: $0.id, member: m) == uuid }),
+                  w.attendees.contains(m), w.taskID == e.taskID, w.start == e.start, w.end == e.end,
+                  let accepted = s.stamps["shared:" + w.id.uuidString.lowercased()] else { return false }
+            return !s.isLocked(start: e.start, at: accepted.t)
+        }
         if l.del {
             if let current, locked(current) { return reject(l, "Entry is locked") }
             if newerHere() { s.entries.removeValue(forKey: slot); s.stamps[stampKey] = (l.t, l.device) }
@@ -690,7 +698,7 @@ enum TeamFold {
         guard v.memberID == m else { return reject(l, "Entry names another person") }
         guard let p = s.project(ofTask: v.taskID) else { return reject(l, "Unknown task") }
         guard s.canLog(m, project: p, at: l.t) else { return reject(l, "Not a contributor on this project") }
-        if locked(v) || (current.map(locked) ?? false) { return reject(l, "Entry is locked") }
+        if (locked(v) && !fromSharedWork(v)) || (current.map(locked) ?? false) { return reject(l, "Entry is locked") }
         v.diary = ""
         v.rating = nil
         if newerHere() { s.entries[slot] = v; s.stamps[stampKey] = (l.t, l.device) }

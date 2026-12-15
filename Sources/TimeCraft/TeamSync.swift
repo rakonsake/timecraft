@@ -64,6 +64,8 @@ final class TeamSpace: ObservableObject, Identifiable {
     @Published private(set) var heldDeletions: Int?
     /// Shared work someone else logged for this person, added at the last syncs (shown on the dashboard).
     @Published var sharedAdded: [TeamSharedWork] = []
+    /// Set when this Mac's copy was rebuilt; kept (unlike lastError) until the person dismisses it.
+    @Published var recoveryNotice: String?
     /// The last sync could not write this Mac's changes to the team folder.
     private(set) var lastPushFailed = false
     private var allowMassDeleteOnce = false
@@ -591,8 +593,6 @@ final class TeamSpace: ObservableObject, Identifiable {
             guard !done.contains(key), let p = s.project(ofTask: w.taskID), s.access(me, project: p)?.canLog == true,
                   d.tasks.contains(where: { $0.id == w.taskID }) else { continue }
             done.insert(key)
-            // An entry older than the team's lock would be refused: add nothing and announce nothing.
-            if s.settings.lockDays > 0, w.start < Date().addingTimeInterval(-Double(s.settings.lockDays) * 86400) { continue }
             let eid = TeamSharedWork.entryID(work: w.id, member: me)
             let slot = TeamState.entryKey(eid, me)
             guard s.entries[slot] == nil, s.stamps["entry:" + slot] == nil, !d.entries.contains(where: { $0.id == eid }) else { continue }
@@ -646,6 +646,7 @@ final class TeamSpace: ObservableObject, Identifiable {
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(Self.recoverMarker))
         let text = "\(name): this Mac's copy of the team could not be read, so it was rebuilt from the team folder. Nothing was deleted from the team. Changes not yet sent from this Mac, and private diary notes on team entries, may be missing; an unreadable copy is kept in the team's folder in TimeCraft's support folder."
         lastError = text
+        recoveryNotice = text
         store.lastError = text
     }
 

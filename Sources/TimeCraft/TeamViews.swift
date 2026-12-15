@@ -185,6 +185,15 @@ struct TeamDashboardView: View {
                 if let err = space.lastError {
                     Label(err, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).readingFont(-1)
                 }
+                if let notice = space.recoveryNotice {
+                    HStack(alignment: .top) {
+                        Label(notice, systemImage: "arrow.clockwise.circle.fill").readingFont(-1)
+                        Spacer()
+                        Button("OK") { space.recoveryNotice = nil }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+                }
                 if !space.sharedAdded.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {

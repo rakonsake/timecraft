@@ -501,6 +501,40 @@ public class TeamSpaceTests : IDisposable
     }
 
     [Fact]
+    public void A_late_attendee_still_gets_shared_work_accepted_before_a_lock()
+    {
+        var p = Setup();
+        var nokId = p.Nok.Me!.Value;
+        var start = Clock.Now().AddDays(-9);
+        p.Owner.LogSharedWork(p.Task.Id, start, start.AddHours(1), "W24", [nokId]);
+        p.Owner.Save(new TeamSettings { Name = "Studio", LockDays = 7 });   // before Nok has synced
+        Assert.True(p.Nok.SyncNow());
+        var w = Assert.Single(p.Nok.Team!.SharedWork.Values);
+        Assert.Contains(p.NokStore.Data.Entries, e => e.Id == TeamSharedWork.EntryId(w.Id, nokId));
+        Assert.Equal(2, Folded(Shared).Entries.Values.Count(e => e.Note == "W24"));
+        Assert.Equal(0, Deletions(Shared));
+        // Its later edits are locked like any other old entry.
+        p.NokStore.Data.Entries.Single(e => e.Id == TeamSharedWork.EntryId(w.Id, nokId)).Note = "W24 edited";
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        Assert.DoesNotContain(Folded(Shared).Entries.Values, e => e.Note == "W24 edited");
+    }
+
+    [Fact]
+    public void A_recovery_notice_stays_until_dismissed()
+    {
+        var p = Setup();
+        p.OwnerStore.Save();
+        File.WriteAllText(Path.Combine(p.Owner.Dir, "mine.json"), "{}");
+        var store = new DataStore(p.OwnerStore.Folder);
+        store.Load();
+        var space = Assert.Single(new TeamManager(store, new NoKeyProtection(), "m1").Spaces);
+        Assert.True(space.SyncNow());
+        Assert.True(space.SyncNow());   // an automatic follow-up sync
+        Assert.Contains("rebuilt", space.RecoveryNotice);
+    }
+
+    [Fact]
     public void An_offline_deletion_of_the_last_entry_survives_a_restart()
     {
         var p = Setup();

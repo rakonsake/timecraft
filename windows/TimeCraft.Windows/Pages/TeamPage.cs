@@ -74,6 +74,12 @@ public sealed class TeamPage(Guid teamId) : PageBase
         }
         foreach (var problem in space.Problems().Concat(space.LastError is { } e ? new[] { e } : Array.Empty<string>()))
             page.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = problem });
+        if (space.RecoveryNotice is { } notice)
+        {
+            var rb = new InfoBar { IsOpen = true, IsClosable = true, Severity = InfoBarSeverity.Warning, Title = "Rebuilt from the team folder", Message = notice };
+            rb.Closed += (_, _) => space.RecoveryNotice = null;
+            page.Children.Add(rb);
+        }
         if (space.SharedAdded.Count > 0)
         {
             var bar = new InfoBar

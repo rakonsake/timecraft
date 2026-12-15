@@ -167,6 +167,7 @@ public sealed class AppState
                 s.SyncNow();
                 // The person is usually on another page when a change is undone: tell them.
                 if (s.LastReverted > 0) Notify?.Invoke("Team change undone", s.LastError ?? "");
+                if (s.RecoveryNotice is { } rn && recoveryNotified.Add(s.Id)) Notify?.Invoke(s.Name + ": team copy rebuilt", rn);
                 var shownShared = sharedNotified.TryGetValue(s.Id, out var n) ? n : 0;
                 if (s.SharedAdded.Count > shownShared)
                     Notify?.Invoke(s.Name + ": time added for you", string.Join("\n", s.SharedAdded.Skip(shownShared).Select(w => SharedWorkLine(s, w))));
@@ -181,6 +182,7 @@ public sealed class AppState
     }
 
     readonly Dictionary<Guid, int> sharedNotified = [];
+    readonly HashSet<Guid> recoveryNotified = [];
 
     /// <summary>"Nok: Website › Site visit, 14 Dec 09:00–12:00 — note".</summary>
     public static string SharedWorkLine(TeamSpace space, TeamSharedWork w)

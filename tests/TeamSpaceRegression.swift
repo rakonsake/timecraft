@@ -64,6 +64,7 @@ enum TeamSpaceRegression {
             precondition(store.project(p.id) != nil && store.entry(e.id)?.note == "before")
             precondition(!space.needsRecovery && fm.fileExists(atPath: mine.path))
             precondition(space.lastError?.contains("rebuilt") == true)
+            precondition(space.syncNow() && space.recoveryNotice?.contains("rebuilt") == true, "the notice stays after a follow-up sync")
         }
         print("PASS team: unreadable or missing local copy is rebuilt, sends no deletions")
 

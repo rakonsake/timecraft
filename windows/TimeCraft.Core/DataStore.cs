@@ -149,6 +149,22 @@ public static class AtomicFile
         Directory.CreateDirectory(dir);
         var tmp = Path.Combine(dir, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
         File.WriteAllBytes(tmp, bytes);
-        File.Move(tmp, path, overwrite: true);
+        // On Windows the replace fails with "Access denied" while another handle has the target open
+        // (a reader in this app, the search indexer, antivirus, a sync client). That lasts moments: retry.
+        for (var attempt = 0; ; attempt++)
+        {
+            try { File.Move(tmp, path, overwrite: true); return; }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException && attempt < RetryDelaysMs.Length)
+            {
+                Thread.Sleep(RetryDelaysMs[attempt]);
+            }
+            catch
+            {
+                try { File.Delete(tmp); } catch (Exception d) when (d is IOException or UnauthorizedAccessException) { }
+                throw;
+            }
+        }
     }
+
+    static readonly int[] RetryDelaysMs = [20, 50, 100, 200, 400];
 }

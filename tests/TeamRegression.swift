@@ -321,6 +321,28 @@ enum TeamRegression {
                      == UUID(uuidString: "dbcda4db-6281-4550-a731-b2d6df13dbc9")!, "the same id as Windows")
         print("PASS team shared work rules and entry id")
 
+        // A late attendee still gets shared work accepted before a lock; later edits are locked.
+        var late = sw
+        var lock7 = TeamSettings(name: "Studio")
+        lock7.lockDays = 7
+        late.append(line(&owner, ownerID, "team", lid(g.teamID), 800, lock7))
+        let lateT = 12600 + 30 * 86400.0
+        var nokCopy = TimeEntry(id: TeamSharedWork.entryID(work: work.id, member: nokID), taskID: task.id, start: work.start, end: work.end, note: work.note)
+        nokCopy.memberID = nokID
+        late.append(line(&nokDev, nokID, "entry", lid(nokCopy.id), lateT, nokCopy))
+        var unrelated = nokCopy
+        unrelated.id = UUID()
+        late.append(line(&nokDev, nokID, "entry", lid(unrelated.id), lateT + 1, unrelated))
+        var lt = TeamFold.fold(genesis: g, lines: late)
+        precondition(lt.entries[TeamState.entryKey(nokCopy.id, nokID)] != nil, "the late attendee gets the shared time")
+        precondition(lt.entries[TeamState.entryKey(unrelated.id, nokID)] == nil, "other old entries stay locked")
+        var edited = nokCopy
+        edited.note = "changed after the lock"
+        late.append(line(&nokDev, nokID, "entry", lid(nokCopy.id), lateT + 2, edited))
+        lt = TeamFold.fold(genesis: g, lines: late)
+        precondition(lt.entries[TeamState.entryKey(nokCopy.id, nokID)]?.note == work.note, "edits after the lock are refused")
+        print("PASS team late attendee keeps shared time accepted before a lock")
+
         // Team records stay out of data.json and the personal sync.
         var d = AppData()
         var tp = Project(name: "Team project")

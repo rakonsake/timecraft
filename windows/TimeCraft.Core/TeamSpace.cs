@@ -392,6 +392,8 @@ public sealed class TeamSpace
         CanChangeTasks(projectId) || (Team is { } t && t.Settings.ContributorsAddTasks && t.Access(Me, projectId)?.CanLog() == true);
     /// <summary>Shared work others logged for this person since the notice was last cleared.</summary>
     public List<TeamSharedWork> SharedAdded { get; } = [];
+    /// <summary>Set when this computer's copy was rebuilt; kept (unlike LastError) until the person dismisses it.</summary>
+    public string? RecoveryNotice { get; set; }
     public bool WasRefused => Team is { } t && t.Devices.TryGetValue(State.DeviceId, out var d) && d.RevokedAt is not null;
     public IEnumerable<TeamJoinRequest> OpenRequests =>
         Requests.Where(r => r.Device != State.DeviceId && !(Team?.Devices.ContainsKey(r.Device) ?? false));
@@ -846,8 +848,6 @@ public sealed class TeamSpace
             if (done.Contains(key) || s.ProjectOfTask(w.TaskId) is not { } p || s.Access(me, p)?.CanLog() != true
                 || !d.Tasks.Any(t => t.Id == w.TaskId)) continue;
             done.Add(key);
-            // An entry older than the team's lock would be refused: add nothing and announce nothing.
-            if (s.Settings.LockDays > 0 && w.Start < TeamJson.Seconds(Clock.Now()) - s.Settings.LockDays * 86400.0) continue;
             var eid = TeamSharedWork.EntryId(w.Id, me);
             var slot = TeamState.EntryKey(eid, me);
             if (s.Entries.ContainsKey(slot) || s.Stamps.ContainsKey("entry:" + slot) || d.Entries.Any(e => e.Id == eid)) continue;
@@ -907,7 +907,7 @@ public sealed class TeamSpace
         try { TeamSlices.SaveLocal(store.Folder, store.Data, force: Id); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LastError = "Could not save this computer's copy of the team: " + e.Message; return; }
         File.Delete(Path.Combine(Dir, RecoverMarker));
-        LastError = $"{Name}: this computer's copy of the team could not be read, so it was rebuilt from the team folder. Nothing was deleted from the team. Changes not yet sent from this computer, and private diary notes on team entries, may be missing; an unreadable copy is kept in the team's folder.";
+        RecoveryNotice = LastError = $"{Name}: this computer's copy of the team could not be read, so it was rebuilt from the team folder. Nothing was deleted from the team. Changes not yet sent from this computer, and private diary notes on team entries, may be missing; an unreadable copy is kept in the team's folder.";
     }
 
     /// <summary>Replaces this team's records in the local data with what the team folder says.</summary>
