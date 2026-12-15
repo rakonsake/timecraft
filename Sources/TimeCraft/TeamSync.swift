@@ -965,9 +965,17 @@ final class TeamManager: ObservableObject {
 
     /// A copy that decodes can still be damaged (for example `{}`): its lists are missing, or it holds no
     /// records of a kind this Mac had synced before. Reading it would turn every missing record into a deletion.
+    static let checksumFile = "mine.json.sha256"
+    static func checksum(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
+
     static func sliceLooksDamaged(raw: Data, slice: AppData, dir: URL) -> Bool {
         guard let obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
               ["projects", "tasks", "entries"].allSatisfy({ obj[$0] is [Any] }) else { return true }
+        // Written by TimeCraft and unchanged since: trust it, even when the person deleted everything in it.
+        if let sum = try? String(contentsOf: dir.appendingPathComponent(checksumFile), encoding: .utf8) {
+            return sum.trimmingCharacters(in: .whitespacesAndNewlines) != checksum(raw)
+        }
+        // Older copies have no checksum: fall back to looking for records this Mac had synced before.
         let space = (try? Data(contentsOf: dir.appendingPathComponent("space.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
         let base = (space?["base"] as? [String: Any])?.keys.map { $0 } ?? []
         func had(_ kind: String) -> Bool { base.contains { $0.hasPrefix(kind + ":") } }
@@ -990,7 +998,11 @@ final class TeamManager: ObservableObject {
             // A team waiting to be rebuilt keeps no copy until it is rebuilt (an empty one would hide the problem).
             if team != force && FileManager.default.fileExists(atPath: dir.appendingPathComponent(TeamSpace.recoverMarker).path) { continue }
             if team != force && !teams.contains(team) && !FileManager.default.fileExists(atPath: dir.appendingPathComponent("mine.json").path) { continue }
-            try Store.encoder.encode(slice).write(to: dir.appendingPathComponent("mine.json"), options: .atomic)
+            let bytes = try Store.encoder.encode(slice)
+            try bytes.write(to: dir.appendingPathComponent("mine.json"), options: .atomic)
+            // A checksum of what TimeCraft itself wrote: at launch it tells a real edit (even one that
+            // leaves the copy empty) from a damaged file.
+            try Data(checksum(bytes).utf8).write(to: dir.appendingPathComponent(checksumFile), options: .atomic)
         }
     }
 }

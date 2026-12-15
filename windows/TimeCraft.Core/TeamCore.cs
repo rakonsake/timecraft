@@ -416,7 +416,7 @@ public sealed class TeamState
     /// signed a line. Taking access away stops new work but keeps what was done before.</summary>
     public Dictionary<Guid, List<(double T, TeamLevel Level)>> LevelHistory { get; } = [];
     public Dictionary<string, List<(double T, ProjectAccess? Access)>> AssignHistory { get; } = [];
-    public List<(double T, bool ContributorsAddTasks)> SettingsHistory { get; } = [];
+    public List<(double T, bool ContributorsAddTasks, int LockDays)> SettingsHistory { get; } = [];
 
     public TeamState(TeamGenesis g)
     {
@@ -459,6 +459,12 @@ public sealed class TeamState
 
     public bool ContributorsAddTasksAt(double t) => SettingsHistory.Any(x => x.T <= t) && SettingsHistory.Last(x => x.T <= t).ContributorsAddTasks;
 
+    /// <summary>The lock in force when a line was signed: turning a lock on later keeps what was accepted before
+    /// and only stops later changes.</summary>
+    public int LockDaysAt(double t) => SettingsHistory.Any(x => x.T <= t) ? SettingsHistory.Last(x => x.T <= t).LockDays : 0;
+
+    public bool IsLocked(double start, double t) => LockDaysAt(t) is var d && d > 0 && start < t - d * 86400.0;
+
     /// <summary>Fills the histories from the governance lines that were accepted, sorted by (t, device, line).</summary>
     public void RecordHistory(IEnumerable<TeamLine> accepted)
     {
@@ -479,7 +485,8 @@ public sealed class TeamState
                     break;
                 case "team":
                     if (l.Del || l.Rec is null) continue;
-                    SettingsHistory.Add((l.T, TeamSettings.From(l.Rec).ContributorsAddTasks));
+                    var ts = TeamSettings.From(l.Rec);
+                    SettingsHistory.Add((l.T, ts.ContributorsAddTasks, ts.LockDays));
                     break;
             }
         }
@@ -719,7 +726,7 @@ public static class TeamFold
         if (s.ProjectOfTask(v.TaskId) is not { } p || !s.CanLog(m, p, l.T)) return Reject(l, "Not a contributor on this project");
         // Logging only for others (without yourself) is for managers.
         if (!v.Attendees.Contains(v.Organizer) && !s.IsManager(m, p, l.T)) return Reject(l, "Only managers log shared work without taking part");
-        if (s.Settings.LockDays > 0 && v.Start < l.T - s.Settings.LockDays * 86400.0) return Reject(l, "Shared work is locked");
+        if (s.IsLocked(v.Start, l.T)) return Reject(l, "Shared work is locked");
         if (Newer(l, s)) { s.SharedWork[uuid] = v; Stamp(l, s); }
         return null;
     }
@@ -731,7 +738,7 @@ public static class TeamFold
         var slot = TeamState.EntryKey(uuid, m);
         var stampKey = "entry:" + slot;
         s.Entries.TryGetValue(slot, out var current);
-        bool Locked(TimeEntry e) => s.Settings.LockDays > 0 && TeamJson.Seconds(e.Start) < l.T - s.Settings.LockDays * 86400.0;
+        bool Locked(TimeEntry e) => s.IsLocked(TeamJson.Seconds(e.Start), l.T);
         if (l.Del)
         {
             if (current is not null && Locked(current)) return Reject(l, "Entry is locked");

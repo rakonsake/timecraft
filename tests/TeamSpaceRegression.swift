@@ -202,5 +202,39 @@ enum TeamSpaceRegression {
             precondition(empty, "nobody to log for")
         }
         print("PASS team: shared work past the lock is refused; nobody chosen is refused")
+
+        // Turning a lock on later keeps what was accepted before.
+        do {
+            let (space, _, t, _, _) = try newTeam("lock-later")
+            let start = Date().addingTimeInterval(-9 * 86400)
+            try space.logSharedWork(taskID: t.id, start: start, end: start.addingTimeInterval(3600), note: "Backfill", people: [])
+            precondition(folderState(space).state.entries.values.contains { $0.note == "Backfill" })
+            var settings = space.state!.settings
+            settings.lockDays = 7
+            space.save(settings: settings)
+            let st = folderState(space).state
+            precondition(st.entries.values.contains { $0.note == "Backfill" } && st.sharedWork.count == 1, "a lock turned on later keeps earlier time")
+            precondition(store.data.entries.contains { $0.note == "Backfill" })
+        }
+        print("PASS team: a lock turned on later keeps time accepted before")
+
+        // Deleting the last entry offline is a real edit: after a restart it is sent, not undone.
+        do {
+            let (space, _, t, e, _) = try newTeam("offline-delete")
+            let log = space.folderURL.appendingPathComponent("log").appendingPathComponent(space.local.deviceID + ".jsonl")
+            try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: log.path)
+            store.data.entries.removeAll { $0.id == e.id }
+            store.data.tasks[store.data.tasks.firstIndex { $0.id == t.id }!].name = "offline-edit"
+            store.saveNow()
+            precondition(!space.syncNow())
+            _ = TeamManager.localSlices()   // what the next launch does
+            precondition(!space.needsRecovery, "a copy TimeCraft wrote itself is trusted, even with no entries")
+            try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
+            precondition(space.syncNow())
+            let st = folderState(space).state
+            precondition(st.entries.isEmpty && st.tasks[t.id]?.name == "offline-edit")
+            precondition(store.entry(e.id) == nil && store.data.tasks.first { $0.id == t.id }?.name == "offline-edit")
+        }
+        print("PASS team: an offline deletion of the last entry survives a restart")
     }
 }

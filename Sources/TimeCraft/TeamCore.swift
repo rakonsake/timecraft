@@ -363,7 +363,7 @@ struct TeamState {
     /// signed a line. Taking access away stops new work but keeps what was done before.
     var levelHistory: [UUID: [(t: Double, level: TeamLevel)]] = [:]
     var assignHistory: [String: [(t: Double, access: ProjectAccess?)]] = [:]
-    var settingsHistory: [(t: Double, contributorsAddTasks: Bool)] = []
+    var settingsHistory: [(t: Double, contributorsAddTasks: Bool, lockDays: Int)] = []
 
     init(genesis: TeamGenesis) {
         self.genesis = genesis
@@ -408,6 +408,17 @@ struct TeamState {
         settingsHistory.last(where: { $0.t <= t })?.contributorsAddTasks ?? false
     }
 
+    /// The lock in force when a line was signed: turning a lock on later keeps what was accepted before
+    /// and only stops later changes.
+    func lockDays(at t: Double) -> Int {
+        settingsHistory.last(where: { $0.t <= t })?.lockDays ?? 0
+    }
+
+    func isLocked(start: Date, at t: Double) -> Bool {
+        let days = lockDays(at: t)
+        return days > 0 && start.timeIntervalSince1970 < t - Double(days) * 86400
+    }
+
     /// Fills the histories from the governance lines that were accepted, sorted by (t, device, line).
     mutating func recordHistory(_ accepted: [TeamLine]) {
         for l in accepted {
@@ -421,7 +432,7 @@ struct TeamState {
                 assignHistory[l.id, default: []].append((l.t, a.access))
             case "team":
                 guard !l.del, let rec = l.rec, let v = try? TeamFold.decoder.decode(TeamSettings.self, from: rec) else { continue }
-                settingsHistory.append((l.t, v.contributorsAddTasks))
+                settingsHistory.append((l.t, v.contributorsAddTasks, v.lockDays))
             default: continue
             }
         }
@@ -652,7 +663,7 @@ enum TeamFold {
         guard let p = s.project(ofTask: v.taskID), s.canLog(m, project: p, at: l.t) else { return reject(l, "Not a contributor on this project") }
         // Logging only for others (without yourself) is for managers.
         guard v.attendees.contains(v.organizer) || s.isManager(m, project: p, at: l.t) else { return reject(l, "Only managers log shared work without taking part") }
-        if s.settings.lockDays > 0, v.start.timeIntervalSince1970 < l.t - Double(s.settings.lockDays) * 86400 { return reject(l, "Shared work is locked") }
+        if s.isLocked(start: v.start, at: l.t) { return reject(l, "Shared work is locked") }
         if newer(l, s) { s.sharedWork[uuid] = v; s.stamps[l.key2] = (l.t, l.device) }
         return nil
     }
@@ -668,7 +679,7 @@ enum TeamFold {
             return l.t != cur.t ? l.t > cur.t : l.device > cur.d
         }
         func locked(_ e: TimeEntry) -> Bool {
-            s.settings.lockDays > 0 && e.start.timeIntervalSince1970 < l.t - Double(s.settings.lockDays) * 86400
+            s.isLocked(start: e.start, at: l.t)
         }
         if l.del {
             if let current, locked(current) { return reject(l, "Entry is locked") }

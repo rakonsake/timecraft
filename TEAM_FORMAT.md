@@ -60,7 +60,11 @@ Every client computes the same state from the same lines:
 3. Apply tasks, then shared work, then entries, in time order.
 4. For the same record, the later `(t, device)` wins.
 
-Tasks, shared work and entries are allowed if the signer has the access **now** (after all governance) **or had it at the line's `t`**. "At `t`" means the latest accepted `member` level, `assign` and `team` setting with a time at or before `t` (none before = no access). Taking access away, or turning `contributorsAddTasks` off, therefore stops new work but keeps tasks and time added before.
+Tasks, shared work and entries are allowed if the signer has the access **now** (after all governance) **or had it at the line's `t`**. "At `t`" means the latest accepted `member` level, `assign` and `team` setting with a time at or before `t` (none before = no access). Taking access away, or turning `contributorsAddTasks` off, therefore stops new work but keeps tasks and time added before. The same holds for `lockDays`: a line is checked against the lock in force at its `t`, so turning a lock on later keeps what was accepted and only stops later changes.
+
+### Limits: member clocks
+
+`t` comes from the signer's own clock. Signatures prove who wrote a line and that nobody changed it, but not when it was written. A member who sets their clock back can add or change work dated before they lost access or before a lock was turned on. This is fine for small teams that trust each other. Before hours are used for payroll, plan for timesheet approval, period closing, an audit trail and a review of late entries (issue #8).
 
 ### Who may sign
 
@@ -80,7 +84,7 @@ Removing a member sets `removedAt` and keeps the level, so what they did before 
 
 Each client keeps its device key and its copy of the verified lines under its own support folder (`teams/<team id>/`). It also keeps the person's own team entries, with their private diary text, in `mine.json`. On the Mac the key is a file only that user can read. On Windows it is encrypted with DPAPI for the current user.
 
-If `mine.json` cannot be read, lacks the `projects`, `tasks` or `entries` lists, or holds no records of a kind the client had synced before (for example `{}`), the client moves it aside (`mine.json.unreadable-<time>`) and writes a `recover` marker; the same holds when `mine.json` is missing although records were synced before. Until the copy is rebuilt from the folder, the client sends nothing, so nothing missing locally is read as a deletion. A sync that would delete every team record the client knew is held until the person confirms it. A change that cannot be written to the log stays local and is sent at the next sync. Reports that cover a period count only the part of an entry inside it (an entry across midnight is split between the days).
+Each time a client writes `mine.json` it also writes `mine.json.sha256` (the SHA-256 of the file, lower-case hex). At launch a copy whose checksum matches is trusted even if it is empty (the person deleted everything). If `mine.json` cannot be read, does not match its checksum, lacks the `projects`, `tasks` or `entries` lists, or (for older copies without a checksum) holds no records of a kind the client had synced before (for example `{}`), the client moves it aside (`mine.json.unreadable-<time>`) and writes a `recover` marker; the same holds when `mine.json` is missing although records were synced before. Until the copy is rebuilt from the folder, the client sends nothing, so nothing missing locally is read as a deletion. A sync that would delete every team record the client knew is held until the person confirms it. A change that cannot be written to the log stays local and is sent at the next sync. Reports that cover a period count only the part of an entry inside it (an entry across midnight is split between the days).
 
 ## Test fixtures
 

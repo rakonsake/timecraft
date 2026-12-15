@@ -113,11 +113,17 @@ public static class TeamSlices
 
     /// <summary>A copy that decodes can still be damaged (for example <c>{}</c>): its lists are missing, or it holds no
     /// records of a kind this computer had synced before. Reading it would turn every missing record into a deletion.</summary>
+    public const string ChecksumFile = "mine.json.sha256";
+
     public static bool SliceLooksDamaged(byte[] raw, AppData slice, string dir)
     {
         try
         {
             if (JsonNode.Parse(raw) is not JsonObject o || new[] { "projects", "tasks", "entries" }.Any(k => o[k] is not JsonArray)) return true;
+            // Written by TimeCraft and unchanged since: trust it, even when the person deleted everything in it.
+            var sumPath = Path.Combine(dir, ChecksumFile);
+            if (File.Exists(sumPath)) return File.ReadAllText(sumPath).Trim() != Convert.ToHexStringLower(SHA256.HashData(raw));
+            // Older copies have no checksum: fall back to looking for records this computer had synced before.
             var basePath = Path.Combine(dir, "space.json");
             var keys = File.Exists(basePath) && JsonNode.Parse(File.ReadAllBytes(basePath)) is JsonObject sp && sp["base"] is JsonObject b
                 ? b.Select(kv => kv.Key).ToList() : [];
@@ -144,7 +150,11 @@ public static class TeamSlices
             // A team waiting to be rebuilt keeps no copy until it is rebuilt (an empty one would hide the problem).
             if (team != force && File.Exists(Path.Combine(dir, TeamSpace.RecoverMarker))) continue;
             if (team != force && !teams.Contains(team) && !File.Exists(mine)) continue;
-            AtomicFile.Write(mine, DataStore.Encode(Team(d, team)));
+            var bytes = DataStore.Encode(Team(d, team));
+            AtomicFile.Write(mine, bytes);
+            // A checksum of what TimeCraft itself wrote: at launch it tells a real edit (even one that
+            // leaves the copy empty) from a damaged file.
+            AtomicFile.Write(Path.Combine(dir, ChecksumFile), Encoding.UTF8.GetBytes(Convert.ToHexStringLower(SHA256.HashData(bytes))));
         }
     }
 }

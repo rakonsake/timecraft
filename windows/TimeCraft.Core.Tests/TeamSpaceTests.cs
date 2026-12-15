@@ -479,6 +479,56 @@ public class TeamSpaceTests : IDisposable
     }
 
     [Fact]
+    public void A_lock_turned_on_later_keeps_time_accepted_before()
+    {
+        var p = Setup();
+        var start = Clock.Now().AddDays(-9);
+        p.Owner.LogSharedWork(p.Task.Id, start, start.AddHours(1), "Backfill", [p.Nok.Me!.Value]);
+        p.Nok.SyncNow();
+        Assert.Equal(2, Folded(Shared).Entries.Values.Count(e => e.Note == "Backfill"));
+        p.Owner.Save(new TeamSettings { Name = "Studio", LockDays = 7 });
+        p.Nok.SyncNow();
+        var s = Folded(Shared);
+        Assert.Equal(2, s.Entries.Values.Count(e => e.Note == "Backfill"));
+        Assert.Single(s.SharedWork);
+        Assert.Contains(p.NokStore.Data.Entries, e => e.Note == "Backfill");
+        // Later changes to it are locked.
+        var mine = p.NokStore.Data.Entries.Single(e => e.Note == "Backfill");
+        mine.Note = "changed after the lock";
+        p.NokStore.Save();
+        p.Nok.SyncNow();
+        Assert.DoesNotContain(Folded(Shared).Entries.Values, e => e.Note == "changed after the lock");
+    }
+
+    [Fact]
+    public void An_offline_deletion_of_the_last_entry_survives_a_restart()
+    {
+        var p = Setup();
+        var log = Path.Combine(TeamFolder.For(Shared), "log");
+        Directory.Move(log, log + "-away");
+        File.WriteAllText(log, "unavailable");
+        p.OwnerStore.Data.Entries.RemoveAll(e => e.Note == "draft");
+        p.OwnerStore.Data.Tasks.Single(t => t.Id == p.Task.Id).Name = "offline-edit";
+        p.OwnerStore.Save();
+        Assert.False(p.Owner.SyncNow());
+
+        // Restart.
+        var store = new DataStore(p.OwnerStore.Folder);
+        store.Load();
+        var mgr = new TeamManager(store, new NoKeyProtection(), "m1");
+        var space = Assert.Single(mgr.Spaces);
+        Assert.False(space.NeedsRecovery);
+        Assert.Equal("offline-edit", store.Data.Tasks.Single(t => t.Id == p.Task.Id).Name);
+        File.Delete(log);
+        Directory.Move(log + "-away", log);
+        Assert.True(space.SyncNow());
+        var s = Folded(Shared);
+        Assert.DoesNotContain(s.Entries.Values, e => e.Note == "draft");
+        Assert.Equal("offline-edit", s.Tasks[p.Task.Id].Name);
+        Assert.DoesNotContain(store.Data.Entries, e => e.Note == "draft");
+    }
+
+    [Fact]
     public void An_owner_leaving_does_not_delete_the_team_records()
     {
         var p = Setup();
