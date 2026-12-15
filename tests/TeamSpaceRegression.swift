@@ -236,5 +236,42 @@ enum TeamSpaceRegression {
             precondition(store.entry(e.id) == nil && store.data.tasks.first { $0.id == t.id }?.name == "offline-edit")
         }
         print("PASS team: an offline deletion of the last entry survives a restart")
+
+        // W26: a save cut off part-way leaves the last complete copy, which is trusted.
+        do {
+            let (space, _, t, e, _) = try newTeam("interrupted")
+            let log = space.folderURL.appendingPathComponent("log").appendingPathComponent(space.local.deviceID + ".jsonl")
+            try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: log.path)
+            let mine = space.dir.appendingPathComponent("mine.json")
+            store.data.tasks[store.data.tasks.firstIndex { $0.id == t.id }!].name = "saved-A"
+            store.saveNow()
+            let copyA = try Data(contentsOf: mine)
+            precondition(String(decoding: copyA, as: UTF8.self).contains("\"format\":2"))
+            precondition(!fm.fileExists(atPath: space.dir.appendingPathComponent(TeamManager.checksumFile).path))
+            store.data.entries[store.data.entries.firstIndex { $0.id == e.id }!].note = "pending-B"
+            store.saveNow()
+            precondition(!space.syncNow())
+            try copyA.write(to: mine)          // the second write never reached its rename
+            _ = TeamManager.localSlices()
+            precondition(!space.needsRecovery, "the last complete copy is trusted")
+            try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
+            precondition(space.syncNow())
+            precondition(folderState(space).dels == 0)
+        }
+        print("PASS team: an interrupted save keeps the last complete copy")
+
+        // A copy whose records were changed after TimeCraft wrote it no longer matches its checksum.
+        do {
+            let (space, p, _, _, _) = try newTeam("tampered")
+            let mine = space.dir.appendingPathComponent("mine.json")
+            var obj = try JSONSerialization.jsonObject(with: Data(contentsOf: mine)) as! [String: Any]
+            obj["payload"] = #"{"projects":[],"tasks":[],"entries":[]}"#
+            try JSONSerialization.data(withJSONObject: obj).write(to: mine)
+            _ = TeamManager.localSlices()
+            precondition(space.needsRecovery)
+            dropTeamRecords(space)
+            precondition(space.syncNow() && folderState(space).dels == 0 && store.project(p.id) != nil)
+        }
+        print("PASS team: a changed copy fails its checksum and is rebuilt")
     }
 }

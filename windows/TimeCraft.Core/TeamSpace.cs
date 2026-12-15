@@ -96,9 +96,7 @@ public static class TeamSlices
             if (!File.Exists(Path.Combine(dir, "space.json")) || !File.Exists(mine)) continue;
             try
             {
-                var raw = File.ReadAllBytes(mine);
-                var slice = DataStore.Decode(raw);
-                if (SliceLooksDamaged(raw, slice, dir)) throw new InvalidDataException("The team copy holds none of the records synced before.");
+                var slice = ReadSlice(File.ReadAllBytes(mine), dir) ?? throw new InvalidDataException("The team copy is damaged.");
                 Merge(slice, into);
             }
             catch (Exception e) when (e is JsonException or InvalidDataException or IOException or FormatException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
@@ -113,7 +111,49 @@ public static class TeamSlices
 
     /// <summary>A copy that decodes can still be damaged (for example <c>{}</c>): its lists are missing, or it holds no
     /// records of a kind this computer had synced before. Reading it would turn every missing record into a deletion.</summary>
+    /// <summary>Written next to mine.json by 855c7be only; read for those copies, never written now.</summary>
     public const string ChecksumFile = "mine.json.sha256";
+    /// <summary>mine.json holds its records and their checksum in one file, written in one atomic step:
+    /// <c>{"format": 2, "payload": "&lt;the records as JSON text&gt;", "sha256": "&lt;hex of payload bytes&gt;"}</c>.
+    /// A crash leaves either the last complete copy or the new one, never a mismatched pair.</summary>
+    public const int SliceFormat = 2;
+
+    static string Hex(byte[] b) => Convert.ToHexStringLower(SHA256.HashData(b));
+
+    public static byte[] EncodeSlice(AppData slice)
+    {
+        var payload = DataStore.Encode(slice);
+        var o = new JsonObject { ["format"] = SliceFormat, ["payload"] = Encoding.UTF8.GetString(payload), ["sha256"] = Hex(payload) };
+        return Encoding.UTF8.GetBytes(o.ToJsonString());
+    }
+
+    /// <summary>The records in a copy, or null when it is damaged (and must be rebuilt from the team folder).</summary>
+    public static AppData? ReadSlice(byte[] raw, string dir)
+    {
+        JsonObject? o;
+        try { o = JsonNode.Parse(raw) as JsonObject; } catch (JsonException) { return null; }
+        if (o is null) return null;
+        if (o["format"] is not null)
+        {
+            // Written by TimeCraft and unchanged since: trust it, even when the person deleted everything in it.
+            if (TeamJson.Num(o, "format") != SliceFormat || TeamJson.Str(o, "payload") is not { } text || TeamJson.Str(o, "sha256") is not { } sum) return null;
+            var payload = Encoding.UTF8.GetBytes(text);
+            if (Hex(payload) != sum) return null;
+            try
+            {
+                if (JsonNode.Parse(payload) is not JsonObject inner || new[] { "projects", "tasks", "entries" }.Any(k => inner[k] is not JsonArray)) return null;
+                return DataStore.Decode(payload);
+            }
+            catch (Exception e) when (e is JsonException or InvalidDataException or FormatException or ArgumentException or InvalidOperationException) { return null; }
+        }
+        // Older copies: plain records.
+        try
+        {
+            var slice = DataStore.Decode(raw);
+            return SliceLooksDamaged(raw, slice, dir) ? null : slice;
+        }
+        catch (Exception e) when (e is JsonException or InvalidDataException or FormatException or ArgumentException or InvalidOperationException) { return null; }
+    }
 
     public static bool SliceLooksDamaged(byte[] raw, AppData slice, string dir)
     {
@@ -150,11 +190,10 @@ public static class TeamSlices
             // A team waiting to be rebuilt keeps no copy until it is rebuilt (an empty one would hide the problem).
             if (team != force && File.Exists(Path.Combine(dir, TeamSpace.RecoverMarker))) continue;
             if (team != force && !teams.Contains(team) && !File.Exists(mine)) continue;
-            var bytes = DataStore.Encode(Team(d, team));
-            AtomicFile.Write(mine, bytes);
-            // A checksum of what TimeCraft itself wrote: at launch it tells a real edit (even one that
-            // leaves the copy empty) from a damaged file.
-            AtomicFile.Write(Path.Combine(dir, ChecksumFile), Encoding.UTF8.GetBytes(Convert.ToHexStringLower(SHA256.HashData(bytes))));
+            // Records and checksum in one atomic write: at launch the checksum tells a real edit (even one
+            // that leaves the copy empty) from a damaged file.
+            AtomicFile.Write(mine, EncodeSlice(Team(d, team)));
+            try { File.Delete(Path.Combine(dir, ChecksumFile)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
 }

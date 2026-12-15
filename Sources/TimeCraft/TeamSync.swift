@@ -953,8 +953,7 @@ final class TeamManager: ObservableObject {
         return dirs.compactMap { d in
             let mine = d.appendingPathComponent("mine.json")
             guard fm.fileExists(atPath: d.appendingPathComponent("space.json").path), fm.fileExists(atPath: mine.path) else { return nil }
-            if let raw = try? Data(contentsOf: mine), let slice = try? Store.decoder.decode(AppData.self, from: raw),
-               !sliceLooksDamaged(raw: raw, slice: slice, dir: d) { return slice }
+            if let raw = try? Data(contentsOf: mine), let slice = readSlice(raw, dir: d) { return slice }
             // Unreadable: keep it for the person, and make this team rebuild from its folder
             // instead of reading the missing records as deletions.
             try? fm.moveItem(at: mine, to: d.appendingPathComponent("mine.json.unreadable-\(Int(Date().timeIntervalSince1970))"))
@@ -963,10 +962,36 @@ final class TeamManager: ObservableObject {
         }
     }
 
-    /// A copy that decodes can still be damaged (for example `{}`): its lists are missing, or it holds no
-    /// records of a kind this Mac had synced before. Reading it would turn every missing record into a deletion.
+    /// mine.json holds its records and their checksum in one file, written in one atomic step:
+    /// `{"format": 2, "sha256": "<hex of payload bytes>", "payload": "<the records as JSON text>"}`.
+    /// A crash leaves either the last complete copy or the new one, never a mismatched pair.
+    static let sliceFormat = 2
+    /// Written next to mine.json by 855c7be only; read for those copies, never written now.
     static let checksumFile = "mine.json.sha256"
     static func checksum(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
+
+    static func encodeSlice(_ slice: AppData) throws -> Data {
+        let payload = try Store.encoder.encode(slice)
+        let envelope: [String: Any] = ["format": sliceFormat, "sha256": checksum(payload), "payload": String(decoding: payload, as: UTF8.self)]
+        return try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
+    }
+
+    /// The records in a copy, or nil when it is damaged (and must be rebuilt from the team folder).
+    static func readSlice(_ raw: Data, dir: URL) -> AppData? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else { return nil }
+        if obj["format"] != nil {
+            // Written by TimeCraft and unchanged since: trust it, even when the person deleted everything in it.
+            guard (obj["format"] as? Int) == sliceFormat, let text = obj["payload"] as? String, let sum = obj["sha256"] as? String else { return nil }
+            let payload = Data(text.utf8)
+            guard checksum(payload) == sum,
+                  let inner = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+                  ["projects", "tasks", "entries"].allSatisfy({ inner[$0] is [Any] }) else { return nil }
+            return try? Store.decoder.decode(AppData.self, from: payload)
+        }
+        // Older copies: plain records.
+        guard let slice = try? Store.decoder.decode(AppData.self, from: raw), !sliceLooksDamaged(raw: raw, slice: slice, dir: dir) else { return nil }
+        return slice
+    }
 
     static func sliceLooksDamaged(raw: Data, slice: AppData, dir: URL) -> Bool {
         guard let obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
@@ -998,11 +1023,10 @@ final class TeamManager: ObservableObject {
             // A team waiting to be rebuilt keeps no copy until it is rebuilt (an empty one would hide the problem).
             if team != force && FileManager.default.fileExists(atPath: dir.appendingPathComponent(TeamSpace.recoverMarker).path) { continue }
             if team != force && !teams.contains(team) && !FileManager.default.fileExists(atPath: dir.appendingPathComponent("mine.json").path) { continue }
-            let bytes = try Store.encoder.encode(slice)
-            try bytes.write(to: dir.appendingPathComponent("mine.json"), options: .atomic)
-            // A checksum of what TimeCraft itself wrote: at launch it tells a real edit (even one that
-            // leaves the copy empty) from a damaged file.
-            try Data(checksum(bytes).utf8).write(to: dir.appendingPathComponent(checksumFile), options: .atomic)
+            // Records and checksum in one atomic write: at launch the checksum tells a real edit (even one
+            // that leaves the copy empty) from a damaged file.
+            try encodeSlice(slice).write(to: dir.appendingPathComponent("mine.json"), options: .atomic)
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(checksumFile))
         }
     }
 }

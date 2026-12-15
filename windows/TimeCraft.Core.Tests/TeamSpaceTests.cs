@@ -529,6 +529,55 @@ public class TeamSpaceTests : IDisposable
     }
 
     [Fact]
+    public void An_interrupted_save_keeps_the_last_complete_copy()
+    {
+        var p = Setup();
+        var log = Path.Combine(TeamFolder.For(Shared), "log");
+        Directory.Move(log, log + "-away");
+        File.WriteAllText(log, "unavailable");
+        var mine = Path.Combine(p.Owner.Dir, "mine.json");
+        p.OwnerStore.Data.Tasks.Single(t => t.Id == p.Task.Id).Name = "saved-A";
+        p.OwnerStore.Save();
+        var copyA = File.ReadAllBytes(mine);
+        Assert.Contains("\"format\":2", Encoding.UTF8.GetString(copyA));
+        Assert.False(File.Exists(Path.Combine(p.Owner.Dir, TeamSlices.ChecksumFile)));
+        p.OwnerStore.Data.Entries.Single(e => e.Note == "draft").Note = "pending-B";
+        p.OwnerStore.Save();
+        Assert.False(p.Owner.SyncNow());
+        // The machine stops before the second write is renamed into place: the first copy is what is left.
+        File.WriteAllBytes(mine, copyA);
+
+        var store = new DataStore(p.OwnerStore.Folder);
+        store.Load();
+        var space = Assert.Single(new TeamManager(store, new NoKeyProtection(), "m1").Spaces);
+        Assert.False(space.NeedsRecovery);
+        Assert.Equal("saved-A", store.Data.Tasks.Single(t => t.Id == p.Task.Id).Name);
+        File.Delete(log);
+        Directory.Move(log + "-away", log);
+        Assert.True(space.SyncNow());
+        Assert.Equal("saved-A", Folded(Shared).Tasks[p.Task.Id].Name);
+        Assert.Equal(0, Deletions(Shared));
+    }
+
+    [Fact]
+    public void A_copy_changed_after_it_was_written_is_rebuilt()
+    {
+        var p = Setup();
+        p.OwnerStore.Save();
+        var mine = Path.Combine(p.Owner.Dir, "mine.json");
+        var o = JsonNode.Parse(File.ReadAllBytes(mine))!.AsObject();
+        o["payload"] = """{"projects":[],"tasks":[],"entries":[]}""";   // checksum left as it was
+        File.WriteAllText(mine, o.ToJsonString());
+        var store = new DataStore(p.OwnerStore.Folder);
+        store.Load();
+        var space = Assert.Single(new TeamManager(store, new NoKeyProtection(), "m1").Spaces);
+        Assert.True(space.NeedsRecovery);
+        Assert.True(space.SyncNow());
+        Assert.Equal(0, Deletions(Shared));
+        Assert.Contains(store.Data.Projects, x => x.Id == p.Project.Id);
+    }
+
+    [Fact]
     public void An_owner_leaving_does_not_delete_the_team_records()
     {
         var p = Setup();
