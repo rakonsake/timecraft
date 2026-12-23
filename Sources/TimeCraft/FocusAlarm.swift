@@ -2,10 +2,8 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// The sounds a focus alarm can use: TimeCraft's own, the macOS system sounds, or the person's file.
+/// The sounds a focus alarm can use: the macOS system sounds or the person's own file.
 enum AlarmSounds {
-    /// Files in Resources/Sounds, made by design/make_sounds.py. No other app uses them.
-    static let builtIn = ["Alarm Bell", "Digital Alarm", "Rising Chime", "Marimba", "Big Gong", "Siren", "Air Horn", "Emergency"]
     static let system = ["Glass", "Hero", "Ping", "Purr", "Submarine", "Blow", "Bottle", "Frog", "Funk", "Morse", "Pop", "Sosumi", "Tink", "Basso"]
     /// Value of `alarmSound` when the person's own file is used.
     static let custom = "Custom"
@@ -20,7 +18,6 @@ enum AlarmSounds {
         }
     }
 
-    static var builtInFolder: URL? { Bundle.main.resourceURL?.appendingPathComponent("Sounds", isDirectory: true) }
     static var customFolder: URL { AppPaths.supportFolder.appendingPathComponent("Sounds", isDirectory: true) }
 
     static func customURL(_ fileName: String?) -> URL? {
@@ -30,20 +27,12 @@ enum AlarmSounds {
     }
 
     /// The chosen sound. If it is missing (a removed file, a name from another version),
-    /// falls back to one that exists, so the alarm is never silent without a reason.
-    static func load(_ s: FocusSettings, builtInFolder: URL? = AlarmSounds.builtInFolder) -> NSSound? {
-        func own(_ name: String) -> NSSound? {
-            builtInFolder.flatMap { NSSound(contentsOf: $0.appendingPathComponent(name + ".wav"), byReference: false) }
-        }
-        var sound: NSSound?
-        if s.alarmSound == custom {
-            sound = customURL(s.alarmCustomFile).flatMap { NSSound(contentsOf: $0, byReference: false) }
-        } else if builtIn.contains(s.alarmSound) {
-            sound = own(s.alarmSound)
-        } else {
-            sound = NSSound(named: NSSound.Name(s.alarmSound))
-        }
-        return sound ?? own(FocusSettings().alarmSound) ?? NSSound(named: NSSound.Name("Glass"))
+    /// falls back to the default, so the alarm is never silent without a reason.
+    static func load(_ s: FocusSettings) -> NSSound? {
+        let chosen = s.alarmSound == custom
+            ? customURL(s.alarmCustomFile).flatMap { NSSound(contentsOf: $0, byReference: false) }
+            : NSSound(named: NSSound.Name(s.alarmSound))
+        return chosen ?? NSSound(named: NSSound.Name(FocusSettings().alarmSound))
     }
 
     /// Copies a sound into TimeCraft's folder, so it keeps working if the original is moved.
@@ -65,32 +54,51 @@ enum AlarmSounds {
     }
 }
 
-/// Rings when a focus interval or break ends: plays the chosen sound, again and again if set,
-/// and keeps a notice on screen, above other apps, until the person answers it.
+/// When the sound is struck during one alarm.
+struct AlarmPlan: Equatable {
+    /// Seconds from one strike to the next.
+    let interval: TimeInterval
+    let strikes: Int
+    /// When the alarm is over, counted from the first strike.
+    let end: TimeInterval
+
+    static let untilStoppedLimit: TimeInterval = 600
+    /// Longer sounds (usually the person's own file) are not struck again while still playing.
+    static let longSound: TimeInterval = 3
+
+    init(soundLength: TimeInterval, settings s: FocusSettings) {
+        let length = max(0.1, soundLength)
+        let total = s.alarmUntilStopped ? Self.untilStoppedLimit : TimeInterval(max(1, s.alarmSeconds))
+        let isLong = length > Self.longSound
+        interval = isLong ? length : max(0.2, s.alarmInterval)
+        strikes = max(1, Int((total / interval - 0.001).rounded(.up)))
+        // A short sound rings out after its last strike. A long one is cut at the chosen time.
+        end = isLong ? total : TimeInterval(strikes - 1) * interval + length
+    }
+}
+
+/// Rings when a focus interval or break ends: strikes the chosen sound several times, and
+/// keeps a notice on screen, above other apps, until the person answers it.
 final class FocusAlarm: ObservableObject {
     static let shared = FocusAlarm()
-    /// True while the sound plays, or waits to play again.
     @Published private(set) var isRinging = false
 
-    private var sound: NSSound?
-    private var nextPlay: Timer?
-    private var stopsAt = Date()
+    /// Strikes that may still be ringing out. Each is its own copy, so they can overlap.
+    private var playing: [NSSound] = []
+    private var striker: Timer?
+    private var ender: Timer?
     private var panel: NSPanel?
-
-    /// "Play once" still ends after this long, in case the file is a whole song.
-    static let longestSinglePlay: TimeInterval = 60
-    private static let gap: TimeInterval = 0.5
 
     func ring(title: String, body: String, settings: FocusSettings) {
         dismiss()
-        play(settings, repeating: settings.alarmRepeatSeconds)
+        play(settings)
         showPanel(title: title, body: body)
     }
 
-    /// Settings › Play: the sound once, without the notice.
+    /// Settings › Play: exactly what the alarm will sound like, without the notice.
     func preview(_ settings: FocusSettings) {
         silence()
-        play(settings, repeating: 0)
+        play(settings)
     }
 
     /// Stops the sound and closes the notice.
@@ -102,36 +110,41 @@ final class FocusAlarm: ObservableObject {
 
     /// Stops the sound only.
     func silence() {
-        nextPlay?.invalidate()
-        nextPlay = nil
-        sound?.stop()
-        sound = nil
+        striker?.invalidate()
+        ender?.invalidate()
+        striker = nil
+        ender = nil
+        playing.forEach { $0.stop() }
+        playing = []
         if isRinging { isRinging = false }
     }
 
-    private func play(_ settings: FocusSettings, repeating seconds: Int) {
-        guard let s = AlarmSounds.load(settings) else { return }
-        s.volume = Float(settings.alarmVolume)
-        sound = s
+    private func play(_ settings: FocusSettings) {
+        guard let sound = AlarmSounds.load(settings) else { return }
+        let plan = AlarmPlan(soundLength: sound.duration, settings: settings)
         isRinging = true
-        stopsAt = Date().addingTimeInterval(seconds > 0 ? TimeInterval(seconds) : Self.longestSinglePlay)
-        playOnce(again: seconds > 0)
+        strike(sound, volume: settings.alarmVolume)
+        if plan.strikes > 1 {
+            var left = plan.strikes - 1
+            let t = Timer(timeInterval: plan.interval, repeats: true) { [weak self] t in
+                self?.strike(sound, volume: settings.alarmVolume)
+                left -= 1
+                if left == 0 { t.invalidate() }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            striker = t
+        }
+        let e = Timer(timeInterval: plan.end, repeats: false) { [weak self] _ in self?.silence() }
+        RunLoop.main.add(e, forMode: .common)
+        ender = e
     }
 
-    private func playOnce(again: Bool) {
-        guard let s = sound else { return }
-        s.stop()
+    private func strike(_ sound: NSSound, volume: Double) {
+        playing.removeAll { !$0.isPlaying }
+        guard let s = sound.copy() as? NSSound else { return }
+        s.volume = Float(volume)
         s.play()
-        let left = stopsAt.timeIntervalSinceNow
-        let length = max(0.1, s.duration)
-        // A sound still playing at the limit is cut off there.
-        let wait = min(again ? length + Self.gap : length, max(0.1, left))
-        let t = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            if again && self.stopsAt.timeIntervalSinceNow > 0.1 { self.playOnce(again: true) } else { self.silence() }
-        }
-        RunLoop.main.add(t, forMode: .common)
-        nextPlay = t
+        playing.append(s)
     }
 
     private func showPanel(title: String, body: String) {
@@ -206,7 +219,7 @@ private struct FocusAlarmView: View {
     }
 }
 
-/// Settings › Focus › Sounds: which alarm, how loud and for how long.
+/// Settings › Focus › Sounds: which alarm, how loud, how long and how fast.
 struct AlarmSoundSettings: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var alarm = FocusAlarm.shared
@@ -216,11 +229,10 @@ struct AlarmSoundSettings: View {
         let f = store.data.settings.focus
         HStack {
             Picker("Alarm", selection: $store.data.settings.focus.alarmSound) {
-                Section("TimeCraft") { ForEach(AlarmSounds.builtIn, id: \.self) { Text($0).tag($0) } }
                 if let name = f.alarmCustomFile {
                     Section("My sound") { Text(name).tag(AlarmSounds.custom) }
                 }
-                Section("macOS (also used by other apps)") { ForEach(AlarmSounds.system, id: \.self) { Text($0).tag($0) } }
+                Section("macOS") { ForEach(AlarmSounds.system, id: \.self) { Text($0).tag($0) } }
             }
             .onChange(of: f.alarmSound) { alarm.silence() }
             Button(alarm.isRinging ? "Stop" : "Play") {
@@ -233,10 +245,14 @@ struct AlarmSoundSettings: View {
             Text("That sound file is missing, so \(FocusSettings().alarmSound) plays instead.").foregroundStyle(.orange)
         }
         Slider(value: $store.data.settings.focus.alarmVolume, in: 0...1) { Text("Alarm volume") }
-        Picker("Keep ringing", selection: $store.data.settings.focus.alarmRepeatSeconds) {
-            ForEach(FocusSettings.alarmRepeatChoices, id: \.seconds) { Text($0.label).tag($0.seconds) }
+        Toggle("Ring until I stop it (up to 10 minutes)", isOn: $store.data.settings.focus.alarmUntilStopped)
+        if !f.alarmUntilStopped {
+            Stepper("Ring for \(f.alarmSeconds) \(f.alarmSeconds == 1 ? "second" : "seconds")", value: $store.data.settings.focus.alarmSeconds, in: 1...60)
         }
-        Text("When an interval or break ends, a notice also stays on top of other apps until you close it. The alarm follows your Mac's volume, so it is silent while the Mac is muted.")
+        Picker("Repeat the sound", selection: $store.data.settings.focus.alarmInterval) {
+            ForEach(FocusSettings.alarmIntervals, id: \.self) { Text("Every \($0.formatted()) s").tag($0) }
+        }
+        Text("Sounds longer than 3 seconds play to the end before they repeat. When an interval or break ends, a notice also stays on top of other apps until you close it. The alarm follows your Mac's volume, so it is silent while the Mac is muted.")
             .readingFont(-2).foregroundStyle(.secondary)
     }
 

@@ -34,7 +34,6 @@ echo "$BUILD" > "$BUILD_FILE"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
 echo "Version $VERSION (build $BUILD)"
 if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$APP/Contents/Resources/"; fi
-cp -R Resources/Sounds "$APP/Contents/Resources/Sounds"
 
 # No Finder info or other extended attributes inside the bundle: strict signature checks reject them.
 xattr -cr "$APP"

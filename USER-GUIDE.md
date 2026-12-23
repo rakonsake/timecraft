@@ -73,7 +73,7 @@ Review in the sidebar shows a week or a month: totals with the change from the p
 
 When a focus interval or break ends, TimeCraft plays an alarm and shows a notice that stays on top of other apps until you close it. Stop Alarm ends the sound. Pausing, skipping or ending the session, or starting the next phase, also stops it.
 
-Settings › Focus › Sounds: pick one of TimeCraft's own sounds, a macOS sound, or Use My Own Sound… for an audio file. Play lets you hear it. Keep ringing sets how long the alarm goes on if you do not stop it. The alarm follows your Mac's volume, so it is silent while the Mac is muted.
+Settings › Focus › Sounds: pick a macOS sound, or Use My Own Sound… for an audio file. Set how long it rings (Ring for, or Ring until I stop it) and how often the sound repeats in that time. For example, Glass for 2 seconds every 0.5 s rings four times. Play lets you hear the result. Sounds longer than 3 seconds play to the end before they repeat. The alarm follows your Mac's volume, so it is silent while the Mac is muted.
 
 ## Distractions and focus insights
 

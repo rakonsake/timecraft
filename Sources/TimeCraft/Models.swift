@@ -334,11 +334,13 @@ struct FocusSettings: Codable, Equatable {
     var autoStartBreaks = true
     var autoStartWork = false
     /// A name from AlarmSounds, or AlarmSounds.custom for `alarmCustomFile`.
-    var alarmSound = "Alarm Bell"
+    var alarmSound = "Glass"
     /// File name in the Sounds folder beside data.json.
     var alarmCustomFile: String?
-    /// How long the alarm keeps ringing unless stopped. 0 = play once.
-    var alarmRepeatSeconds = 30
+    /// How long the alarm rings, and the time from one strike of the sound to the next.
+    var alarmSeconds = 2
+    var alarmInterval: Double = 0.5
+    var alarmUntilStopped = false
     var alarmVolume: Double = 1
     var tickingEnabled = false
     var tickingVolume: Double = 0.15
@@ -363,15 +365,16 @@ struct FocusSettings: Codable, Equatable {
         autoStartWork = try c.decodeIfPresent(Bool.self, forKey: .autoStartWork) ?? d.autoStartWork
         alarmSound = try c.decodeIfPresent(String.self, forKey: .alarmSound) ?? d.alarmSound
         alarmCustomFile = try c.decodeIfPresent(String.self, forKey: .alarmCustomFile)
-        if let seconds = try c.decodeIfPresent(Int.self, forKey: .alarmRepeatSeconds) {
-            alarmRepeatSeconds = seconds
-        } else {
-            // Saved before 0.10.1, when the defaults were Glass at 80 %: move those to the new
-            // ones, which are easier to notice. Changing them back afterwards sticks.
-            if alarmSound == "Glass" { alarmSound = d.alarmSound }
-            if alarmVolume == 0.8 { alarmVolume = d.alarmVolume }
-        }
         alarmVolume = try c.decodeIfPresent(Double.self, forKey: .alarmVolume) ?? d.alarmVolume
+        if let seconds = try c.decodeIfPresent(Int.self, forKey: .alarmSeconds) {
+            alarmSeconds = seconds
+        } else if alarmVolume == 0.8 {
+            // Saved before 0.10.1, when the default volume was 80 %: move to the new default.
+            // Changing it back afterwards sticks.
+            alarmVolume = d.alarmVolume
+        }
+        alarmInterval = try c.decodeIfPresent(Double.self, forKey: .alarmInterval) ?? d.alarmInterval
+        alarmUntilStopped = try c.decodeIfPresent(Bool.self, forKey: .alarmUntilStopped) ?? d.alarmUntilStopped
         tickingEnabled = try c.decodeIfPresent(Bool.self, forKey: .tickingEnabled) ?? d.tickingEnabled
         tickingVolume = try c.decodeIfPresent(Double.self, forKey: .tickingVolume) ?? d.tickingVolume
         tickDuringBreaks = try c.decodeIfPresent(Bool.self, forKey: .tickDuringBreaks) ?? d.tickDuringBreaks
@@ -395,9 +398,7 @@ struct FocusSettings: Codable, Equatable {
         presets.first { $0.id == id } ?? selectedPreset
     }
 
-    static let alarmRepeatChoices: [(seconds: Int, label: String)] = [
-        (0, "Play once"), (15, "15 seconds"), (30, "30 seconds"), (60, "1 minute"), (600, "Until I stop it (up to 10 minutes)"),
-    ]
+    static let alarmIntervals: [Double] = [0.3, 0.5, 0.75, 1, 1.5, 2]
 }
 
 enum DistractionAction: String, Codable, CaseIterable, Identifiable {
