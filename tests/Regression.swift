@@ -691,12 +691,13 @@ import SwiftUI
     /// Runs from the repository root, so the sounds come from Resources/Sounds.
     private static func alarmSounds() throws {
         func decode(_ json: String) throws -> FocusSettings { try JSONDecoder().decode(FocusSettings.self, from: Data(json.utf8)) }
-        let old = try decode(#"{"alarmSound":"Glass"}"#)
-        precondition(old.alarmSound == "Alarm Bell" && old.alarmRepeatSeconds == 30)
-        let chosen = try decode(#"{"alarmSound":"Hero"}"#)
-        precondition(chosen.alarmSound == "Hero")
+        let old = try decode(#"{"alarmSound":"Glass","alarmVolume":0.8}"#)
+        precondition(old.alarmSound == "Alarm Bell" && old.alarmRepeatSeconds == 30 && old.alarmVolume == 1)
+        let chosen = try decode(#"{"alarmSound":"Hero","alarmVolume":0.4}"#)
+        precondition(chosen.alarmSound == "Hero" && chosen.alarmVolume == 0.4)
         var glass = FocusSettings()
         glass.alarmSound = "Glass"
+        glass.alarmVolume = 0.8
         glass.alarmRepeatSeconds = 0
         let again = try JSONDecoder().decode(FocusSettings.self, from: JSONEncoder().encode(glass))
         precondition(again == glass)

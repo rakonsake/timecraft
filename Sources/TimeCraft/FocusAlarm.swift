@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// The sounds a focus alarm can use: TimeCraft's own, the macOS system sounds, or the person's file.
 enum AlarmSounds {
     /// Files in Resources/Sounds, made by design/make_sounds.py. No other app uses them.
-    static let builtIn = ["Alarm Bell", "Digital Alarm", "Rising Chime", "Marimba", "Big Gong", "Siren"]
+    static let builtIn = ["Alarm Bell", "Digital Alarm", "Rising Chime", "Marimba", "Big Gong", "Siren", "Air Horn", "Emergency"]
     static let system = ["Glass", "Hero", "Ping", "Purr", "Submarine", "Blow", "Bottle", "Frog", "Funk", "Morse", "Pop", "Sosumi", "Tink", "Basso"]
     /// Value of `alarmSound` when the person's own file is used.
     static let custom = "Custom"

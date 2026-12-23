@@ -3,11 +3,11 @@
 ## 0.10.1
 The focus alarm is hard to miss (Mac).
 
-- Six alarm sounds made for TimeCraft (Alarm Bell, Digital Alarm, Rising Chime, Marimba, Big Gong, Siren), so the alarm no longer sounds like every other Mac app. The macOS sounds are still there.
+- Eight loud alarm sounds of three to four seconds, made for TimeCraft (Alarm Bell, Digital Alarm, Rising Chime, Marimba, Big Gong, Siren, Air Horn, Emergency), so the alarm no longer sounds like every other Mac app. The macOS sounds are still there.
 - Use My Own Sound… takes any MP3, M4A, WAV or AIFF file. TimeCraft keeps its own copy.
 - The alarm keeps ringing for 30 seconds, or as long as you choose: once, 15 seconds, 1 minute, or until you stop it (up to 10 minutes).
 - A notice stays on top of other apps, in every space, until you close it. It has Stop Alarm, and a button for the next phase when that does not start by itself.
-- Alarm Bell is the new default. If your alarm was Glass, the old default, it changes to Alarm Bell; pick Glass again to keep it.
+- Alarm Bell is the new default. If your alarm was Glass, the old default, it changes to Alarm Bell; pick Glass again to keep it. The default alarm volume goes from 80 % to 100 %.
 
 ## 0.10.0 (Windows 0.2.0)
 Team time tracking: a team shares a folder in a cloud drive, and everyone logs time to it with TimeCraft on Mac or Windows.

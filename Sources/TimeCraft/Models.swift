@@ -339,7 +339,7 @@ struct FocusSettings: Codable, Equatable {
     var alarmCustomFile: String?
     /// How long the alarm keeps ringing unless stopped. 0 = play once.
     var alarmRepeatSeconds = 30
-    var alarmVolume: Double = 0.8
+    var alarmVolume: Double = 1
     var tickingEnabled = false
     var tickingVolume: Double = 0.15
     var tickDuringBreaks = false
@@ -365,10 +365,11 @@ struct FocusSettings: Codable, Equatable {
         alarmCustomFile = try c.decodeIfPresent(String.self, forKey: .alarmCustomFile)
         if let seconds = try c.decodeIfPresent(Int.self, forKey: .alarmRepeatSeconds) {
             alarmRepeatSeconds = seconds
-        } else if alarmSound == "Glass" {
-            // Saved before 0.10.1, when Glass was the default: move to the new one, which is
-            // easier to notice. Picking Glass again afterwards sticks.
-            alarmSound = d.alarmSound
+        } else {
+            // Saved before 0.10.1, when the defaults were Glass at 80 %: move those to the new
+            // ones, which are easier to notice. Changing them back afterwards sticks.
+            if alarmSound == "Glass" { alarmSound = d.alarmSound }
+            if alarmVolume == 0.8 { alarmVolume = d.alarmVolume }
         }
         alarmVolume = try c.decodeIfPresent(Double.self, forKey: .alarmVolume) ?? d.alarmVolume
         tickingEnabled = try c.decodeIfPresent(Bool.self, forKey: .tickingEnabled) ?? d.tickingEnabled
