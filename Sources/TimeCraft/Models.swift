@@ -333,7 +333,12 @@ struct FocusSettings: Codable, Equatable {
     var dailyTarget = 8
     var autoStartBreaks = true
     var autoStartWork = false
-    var alarmSound = "Glass"
+    /// A name from AlarmSounds, or AlarmSounds.custom for `alarmCustomFile`.
+    var alarmSound = "Alarm Bell"
+    /// File name in the Sounds folder beside data.json.
+    var alarmCustomFile: String?
+    /// How long the alarm keeps ringing unless stopped. 0 = play once.
+    var alarmRepeatSeconds = 30
     var alarmVolume: Double = 0.8
     var tickingEnabled = false
     var tickingVolume: Double = 0.15
@@ -357,6 +362,14 @@ struct FocusSettings: Codable, Equatable {
         autoStartBreaks = try c.decodeIfPresent(Bool.self, forKey: .autoStartBreaks) ?? d.autoStartBreaks
         autoStartWork = try c.decodeIfPresent(Bool.self, forKey: .autoStartWork) ?? d.autoStartWork
         alarmSound = try c.decodeIfPresent(String.self, forKey: .alarmSound) ?? d.alarmSound
+        alarmCustomFile = try c.decodeIfPresent(String.self, forKey: .alarmCustomFile)
+        if let seconds = try c.decodeIfPresent(Int.self, forKey: .alarmRepeatSeconds) {
+            alarmRepeatSeconds = seconds
+        } else if alarmSound == "Glass" {
+            // Saved before 0.10.1, when Glass was the default: move to the new one, which is
+            // easier to notice. Picking Glass again afterwards sticks.
+            alarmSound = d.alarmSound
+        }
         alarmVolume = try c.decodeIfPresent(Double.self, forKey: .alarmVolume) ?? d.alarmVolume
         tickingEnabled = try c.decodeIfPresent(Bool.self, forKey: .tickingEnabled) ?? d.tickingEnabled
         tickingVolume = try c.decodeIfPresent(Double.self, forKey: .tickingVolume) ?? d.tickingVolume
@@ -381,7 +394,9 @@ struct FocusSettings: Codable, Equatable {
         presets.first { $0.id == id } ?? selectedPreset
     }
 
-    static let alarmSounds = ["Glass", "Hero", "Ping", "Purr", "Submarine", "Blow", "Bottle", "Frog", "Funk", "Morse", "Pop", "Sosumi", "Tink", "Basso"]
+    static let alarmRepeatChoices: [(seconds: Int, label: String)] = [
+        (0, "Play once"), (15, "15 seconds"), (30, "30 seconds"), (60, "1 minute"), (600, "Until I stop it (up to 10 minutes)"),
+    ]
 }
 
 enum DistractionAction: String, Codable, CaseIterable, Identifiable {

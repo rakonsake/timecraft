@@ -16,6 +16,7 @@
 | CSV import with date mapping and duplicate checks | Yes | Yes |
 | Entry CSV and JSON, summary CSV | Yes | Yes |
 | Weekly and monthly Review with PDF export | Unavailable | Yes |
+| Alarm sounds when an interval ends | Windows sound | TimeCraft sounds, macOS sounds, or your own file; keeps ringing |
 | Distraction alerts and app hiding during Focus | Unavailable | Yes |
 | Font, text size, and launch at login | Yes | Yes |
 | Personal record sync via a shared folder | PC and Mac | PC and Mac |

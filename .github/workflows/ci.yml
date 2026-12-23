@@ -34,6 +34,8 @@ jobs:
         run: bash build.sh
       - name: Verify local app signature
         run: codesign --verify --deep --strict build/app.noindex/TimeCraft.app
+      - name: Check the alarm sounds are in the app
+        run: diff -r Resources/Sounds build/app.noindex/TimeCraft.app/Contents/Resources/Sounds
       - name: Run regression checks
         run: TEAM_FIXTURE_OUT="$RUNNER_TEMP/team-mac" bash tests/regression.sh
       - name: Publish the Mac team fixture (for shared/fixtures/team-mac)

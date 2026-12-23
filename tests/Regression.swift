@@ -678,6 +678,7 @@ import SwiftUI
         try Data("tampered".utf8).write(to: exported)
         do { _ = try Transfer.read(folder); fatalError() } catch is TransferError {}
         print("PASS changed file rejected")
+        try alarmSounds()
         store.data.settings.focus.enabled = false
         store.data.settings.focus.focusOnStart = true
         TimerControl.start(taskID: e.taskID)
@@ -685,5 +686,47 @@ import SwiftUI
         print("PASS disabled Focus starts plain timer")
         try TeamRegression.run()
         try TeamSpaceRegression.run(root: root)
+    }
+
+    /// Runs from the repository root, so the sounds come from Resources/Sounds.
+    private static func alarmSounds() throws {
+        func decode(_ json: String) throws -> FocusSettings { try JSONDecoder().decode(FocusSettings.self, from: Data(json.utf8)) }
+        let old = try decode(#"{"alarmSound":"Glass"}"#)
+        precondition(old.alarmSound == "Alarm Bell" && old.alarmRepeatSeconds == 30)
+        let chosen = try decode(#"{"alarmSound":"Hero"}"#)
+        precondition(chosen.alarmSound == "Hero")
+        var glass = FocusSettings()
+        glass.alarmSound = "Glass"
+        glass.alarmRepeatSeconds = 0
+        let again = try JSONDecoder().decode(FocusSettings.self, from: JSONEncoder().encode(glass))
+        precondition(again == glass)
+        print("PASS the old default alarm moves to the new one, and a chosen sound stays")
+
+        let sounds = URL(fileURLWithPath: "Resources/Sounds", isDirectory: true)
+        for name in AlarmSounds.builtIn {
+            let s = NSSound(contentsOf: sounds.appendingPathComponent(name + ".wav"), byReference: false)
+            precondition((s?.duration ?? 0) > 1.5, name)
+        }
+        var f = FocusSettings()
+        let standard = AlarmSounds.load(f, builtInFolder: sounds)!.duration
+        f.alarmSound = AlarmSounds.custom
+        f.alarmCustomFile = "gone.mp3"
+        precondition(AlarmSounds.load(f, builtInFolder: sounds)?.duration == standard)
+        f.alarmSound = "From a newer version"
+        precondition(AlarmSounds.load(f, builtInFolder: sounds)?.duration == standard)
+        print("PASS alarm sounds load, and a missing one falls back")
+
+        let fm = FileManager.default
+        _ = try AlarmSounds.install(sounds.appendingPathComponent("Siren.wav"))
+        let gong = try AlarmSounds.install(sounds.appendingPathComponent("Big Gong.wav"))
+        // Choosing TimeCraft's own copy again must not lose it.
+        _ = try AlarmSounds.install(AlarmSounds.customURL(gong)!)
+        let kept = try fm.contentsOfDirectory(atPath: AlarmSounds.customFolder.path)
+        precondition(kept == ["Big Gong.wav"])
+        let text = AppPaths.supportFolder.appendingPathComponent("not-audio.mp3")
+        try Data("hello".utf8).write(to: text)
+        do { _ = try AlarmSounds.install(text); fatalError() } catch is AlarmSounds.FileError {}
+        precondition(AlarmSounds.customURL(gong) != nil && AlarmSounds.customURL("../data.json") == nil)
+        print("PASS own alarm sound is copied, replaced and checked")
     }
 }
