@@ -63,6 +63,7 @@ final class FocusEngine: ObservableObject {
 
     func startWork(taskID: UUID?, presetID: UUID? = nil) {
         guard !store.loadFailed, settings.enabled else { return }
+        FocusAlarm.shared.dismiss()
         requestNotificationsIfNeeded()
         if isActive { finishCurrentWithoutAdvancing() }
         cycleCount = 0
@@ -73,6 +74,7 @@ final class FocusEngine: ObservableObject {
 
     func pause() {
         guard phase != nil, let e = endsAt, pausedRemaining == nil else { return }
+        FocusAlarm.shared.dismiss()
         pausedRemaining = max(0, e.timeIntervalSince(Date()))
         endsAt = nil
         if phase == .work { stopTaskTimer(prompt: false) }
@@ -80,6 +82,7 @@ final class FocusEngine: ObservableObject {
 
     func resume() {
         guard let p = phase, let r = pausedRemaining else { return }
+        FocusAlarm.shared.dismiss()
         if phaseStart == nil { phaseStart = Date() }
         endsAt = Date().addingTimeInterval(r)
         pausedRemaining = nil
@@ -94,6 +97,7 @@ final class FocusEngine: ObservableObject {
     }
 
     func skip() {
+        FocusAlarm.shared.dismiss()
         if isReady {
             // Skipping a phase that never started: just move on.
             advance(after: phase ?? .work, countedWork: false, announce: false)
@@ -105,6 +109,7 @@ final class FocusEngine: ObservableObject {
     /// Ends the whole session.
     func stop() {
         guard phase != nil else { return }
+        FocusAlarm.shared.dismiss()
         finishCurrentWithoutAdvancing()
         reset()
     }
@@ -219,10 +224,7 @@ final class FocusEngine: ObservableObject {
     }
 
     private func alarm(title: String, body: String) {
-        if let sound = NSSound(named: NSSound.Name(settings.alarmSound)) {
-            sound.volume = Float(settings.alarmVolume)
-            sound.play()
-        }
+        FocusAlarm.shared.ring(title: title, body: body, settings: settings)
         guard settings.showNotifications else { return }
         let content = UNMutableNotificationContent()
         content.title = title

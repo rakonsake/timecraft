@@ -678,6 +678,7 @@ import SwiftUI
         try Data("tampered".utf8).write(to: exported)
         do { _ = try Transfer.read(folder); fatalError() } catch is TransferError {}
         print("PASS changed file rejected")
+        try alarmSounds()
         store.data.settings.focus.enabled = false
         store.data.settings.focus.focusOnStart = true
         TimerControl.start(taskID: e.taskID)
@@ -685,5 +686,58 @@ import SwiftUI
         print("PASS disabled Focus starts plain timer")
         try TeamRegression.run()
         try TeamSpaceRegression.run(root: root)
+    }
+
+    private static func alarmSounds() throws {
+        func decode(_ json: String) throws -> FocusSettings { try JSONDecoder().decode(FocusSettings.self, from: Data(json.utf8)) }
+        let old = try decode(#"{"alarmSound":"Glass","alarmVolume":0.8}"#)
+        precondition(old.alarmSound == "Glass" && old.alarmVolume == 1 && old.alarmSeconds == 2)
+        let chosen = try decode(#"{"alarmSound":"Hero","alarmVolume":0.4}"#)
+        precondition(chosen.alarmSound == "Hero" && chosen.alarmVolume == 0.4)
+        var f = FocusSettings()
+        f.alarmVolume = 0.8
+        f.alarmSeconds = 7
+        let again = try JSONDecoder().decode(FocusSettings.self, from: JSONEncoder().encode(f))
+        precondition(again == f)
+        print("PASS older alarm settings load, and later changes stay")
+
+        f = FocusSettings()
+        // Two seconds of a 1.5 s sound, every half second: strikes at 0, 0.5, 1 and 1.5.
+        let short = AlarmPlan(soundLength: 1.5, settings: f)
+        precondition(short.strikes == 4 && short.interval == 0.5 && abs(short.end - 3) < 0.001)
+        f.alarmSeconds = 1
+        f.alarmInterval = 2
+        precondition(AlarmPlan(soundLength: 1.5, settings: f).strikes == 1)
+        f.alarmSeconds = 30
+        f.alarmInterval = 0.5
+        let song = AlarmPlan(soundLength: 12, settings: f)
+        precondition(song.strikes == 3 && song.interval == 12 && song.end == 30)
+        f.alarmUntilStopped = true
+        precondition(AlarmPlan(soundLength: 1, settings: f).strikes == 1200)
+        print("PASS alarm rings for the chosen time and pace")
+
+        f = FocusSettings()
+        for name in AlarmSounds.system {
+            f.alarmSound = name
+            precondition(NSSound(named: NSSound.Name(name)) != nil && AlarmSounds.load(f)?.copy() is NSSound, name)
+        }
+        f.alarmSound = AlarmSounds.custom
+        f.alarmCustomFile = "gone.mp3"
+        precondition(AlarmSounds.load(f) != nil)
+        print("PASS alarm sounds load, and a missing one falls back")
+
+        let fm = FileManager.default
+        let macSounds = URL(fileURLWithPath: "/System/Library/Sounds", isDirectory: true)
+        _ = try AlarmSounds.install(macSounds.appendingPathComponent("Hero.aiff"))
+        let own = try AlarmSounds.install(macSounds.appendingPathComponent("Ping.aiff"))
+        // Choosing TimeCraft's own copy again must not lose it.
+        _ = try AlarmSounds.install(AlarmSounds.customURL(own)!)
+        let kept = try fm.contentsOfDirectory(atPath: AlarmSounds.customFolder.path)
+        precondition(kept == ["Ping.aiff"])
+        let text = AppPaths.supportFolder.appendingPathComponent("not-audio.mp3")
+        try Data("hello".utf8).write(to: text)
+        do { _ = try AlarmSounds.install(text); fatalError() } catch is AlarmSounds.FileError {}
+        precondition(AlarmSounds.customURL(own) != nil && AlarmSounds.customURL("../data.json") == nil)
+        print("PASS own alarm sound is copied, replaced and checked")
     }
 }
