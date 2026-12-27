@@ -96,17 +96,7 @@ struct SettingsView: View {
             }
             DistractionSettings()
             Section("Sounds") {
-                HStack {
-                    Picker("Alarm", selection: $store.data.settings.focus.alarmSound) {
-                        ForEach(FocusSettings.alarmSounds, id: \.self) { Text($0).tag($0) }
-                    }
-                    Button("Play") {
-                        let snd = NSSound(named: NSSound.Name(store.data.settings.focus.alarmSound))
-                        snd?.volume = Float(store.data.settings.focus.alarmVolume)
-                        snd?.play()
-                    }
-                }
-                Slider(value: $store.data.settings.focus.alarmVolume, in: 0...1) { Text("Alarm volume") }
+                AlarmSoundSettings()
                 Toggle("Ticking sound", isOn: $store.data.settings.focus.tickingEnabled)
                 if store.data.settings.focus.tickingEnabled {
                     Slider(value: $store.data.settings.focus.tickingVolume, in: 0...1) { Text("Ticking volume") }

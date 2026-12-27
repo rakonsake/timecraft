@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.2
+From the independent review of 0.10.1 (Mac).
+
+- Changing your own alarm sound removes only the copy TimeCraft made of the previous one. 0.10.1 cleared everything else in its Sounds folder. A file there with the same name is no longer written over.
+- The alarm ends exactly at the time you set, with a short fade. Glass for 2 seconds used to ring on for about 3.15 seconds. "Until I stop it" now ends at 10 minutes sharp.
+
+## 0.10.1
+The focus alarm is hard to miss (Mac).
+
+- The alarm strikes the sound several times instead of once: for 2 seconds, every half second, unless you change it. Settings › Focus › Sounds sets how long it rings (1 to 60 seconds, or until you stop it, up to 10 minutes) and how fast it repeats. Play lets you hear exactly that.
+- Use My Own Sound… takes any MP3, M4A, WAV or AIFF file. TimeCraft keeps its own copy.
+- A notice stays on top of other apps, in every space, until you close it. It has Stop Alarm, and a button for the next phase when that does not start by itself.
+- The default alarm volume goes from 80 % to 100 %.
+
 ## 0.10.0 (Windows 0.2.0)
 Team time tracking: a team shares a folder in a cloud drive, and everyone logs time to it with TimeCraft on Mac or Windows.
 
