@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.2
+From the independent review of 0.10.1 (Mac).
+
+- Changing your own alarm sound removes only the copy TimeCraft made of the previous one. 0.10.1 cleared everything else in its Sounds folder. A file there with the same name is no longer written over.
+- The alarm ends exactly at the time you set, with a short fade. Glass for 2 seconds used to ring on for about 3.15 seconds. "Until I stop it" now ends at 10 minutes sharp.
+
 ## 0.10.1
 The focus alarm is hard to miss (Mac).
 

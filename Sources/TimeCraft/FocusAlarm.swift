@@ -23,7 +23,8 @@ enum AlarmSounds {
     static func customURL(_ fileName: String?) -> URL? {
         guard let name = fileName.map({ ($0 as NSString).lastPathComponent }), !name.isEmpty else { return nil }
         let url = customFolder.appendingPathComponent(name)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && !isFolder.boolValue ? url : nil
     }
 
     /// The chosen sound. If it is missing (a removed file, a name from another version),
@@ -36,20 +37,26 @@ enum AlarmSounds {
     }
 
     /// Copies a sound into TimeCraft's folder, so it keeps working if the original is moved.
-    /// Returns the name to keep in settings.
-    static func install(_ source: URL) throws -> String {
+    /// Returns the name to keep in settings. `previous` is the name settings held until now:
+    /// that copy is replaced. Anything else in the folder is not ours and is left alone.
+    static func install(_ source: URL, replacing previous: String?) throws -> String {
         let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= 50_000_000 else { throw FileError.tooBig }
         let bytes = try Data(contentsOf: source)
         guard let sound = NSSound(data: bytes), sound.duration > 0 else { throw FileError.notAudio }
         let fm = FileManager.default
         try fm.createDirectory(at: customFolder, withIntermediateDirectories: true)
-        let name = source.lastPathComponent
-        try bytes.write(to: customFolder.appendingPathComponent(name), options: .atomic)
-        // Only the current sound is kept.
-        for old in try fm.contentsOfDirectory(atPath: customFolder.path) where old != name {
-            try? fm.removeItem(at: customFolder.appendingPathComponent(old))
+        let old = customURL(previous)
+        var name = source.lastPathComponent
+        // Never write over a file that is not our own previous copy.
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var number = 2
+        while name != old?.lastPathComponent, fm.fileExists(atPath: customFolder.appendingPathComponent(name).path) {
+            name = "\(base) \(number)" + (ext.isEmpty ? "" : ".\(ext)")
+            number += 1
         }
+        try bytes.write(to: customFolder.appendingPathComponent(name), options: .atomic)
+        if let old, old.lastPathComponent != name { try? fm.removeItem(at: old) }
         return name
     }
 }
@@ -59,21 +66,22 @@ struct AlarmPlan: Equatable {
     /// Seconds from one strike to the next.
     let interval: TimeInterval
     let strikes: Int
-    /// When the alarm is over, counted from the first strike.
+    /// When the alarm is silent, counted from the first strike. Always the time that was set.
     let end: TimeInterval
 
     static let untilStoppedLimit: TimeInterval = 600
     /// Longer sounds (usually the person's own file) are not struck again while still playing.
     static let longSound: TimeInterval = 3
+    /// No strike starts this close to the end, where it would only be a click.
+    static let shortestStrike: TimeInterval = 0.25
 
     init(soundLength: TimeInterval, settings s: FocusSettings) {
         let length = max(0.1, soundLength)
         let total = s.alarmUntilStopped ? Self.untilStoppedLimit : TimeInterval(max(1, s.alarmSeconds))
         let isLong = length > Self.longSound
         interval = isLong ? length : max(0.2, s.alarmInterval)
-        strikes = max(1, Int((total / interval - 0.001).rounded(.up)))
-        // A short sound rings out after its last strike. A long one is cut at the chosen time.
-        end = isLong ? total : TimeInterval(strikes - 1) * interval + length
+        strikes = max(1, Int(((total - Self.shortestStrike) / interval).rounded(.down)) + 1)
+        end = total
     }
 }
 
@@ -87,6 +95,8 @@ final class FocusAlarm: ObservableObject {
     private var playing: [NSSound] = []
     private var striker: Timer?
     private var ender: Timer?
+    /// The last moments fade out, because the last strike is usually still ringing.
+    private static let fade: TimeInterval = 0.2
     private var panel: NSPanel?
 
     func ring(title: String, body: String, settings: FocusSettings) {
@@ -134,7 +144,13 @@ final class FocusAlarm: ObservableObject {
             RunLoop.main.add(t, forMode: .common)
             striker = t
         }
-        let e = Timer(timeInterval: plan.end, repeats: false) { [weak self] _ in self?.silence() }
+        let endsAt = Date().addingTimeInterval(plan.end)
+        let e = Timer(fire: endsAt.addingTimeInterval(-Self.fade), interval: 0.02, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let left = endsAt.timeIntervalSinceNow
+            if left <= 0 { return self.silence() }
+            self.playing.forEach { $0.volume = Float(settings.alarmVolume * min(1, left / Self.fade)) }
+        }
         RunLoop.main.add(e, forMode: .common)
         ender = e
     }
@@ -263,7 +279,7 @@ struct AlarmSoundSettings: View {
         guard open.runModal() == .OK, let url = open.url else { return }
         do {
             alarm.silence()
-            store.data.settings.focus.alarmCustomFile = try AlarmSounds.install(url)
+            store.data.settings.focus.alarmCustomFile = try AlarmSounds.install(url, replacing: store.data.settings.focus.alarmCustomFile)
             store.data.settings.focus.alarmSound = AlarmSounds.custom
             fileError = nil
         } catch {
